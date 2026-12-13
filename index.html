@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <meta name="theme-color" content="#04122E">
-<title>🔐 Account Manager</title>
+<title>Account Manager</title>
 <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#1e3a8a">
 <link rel="apple-touch-icon" href="icon-192.png">
@@ -1086,7 +1086,7 @@ body { padding: 0 0 40px; }
       <button class="otp-resend-btn" id="otpResendBtn" onclick="resendOtp()" disabled>Resend Code (<span id="otpResendTimer">60</span>s)</button>
     </div>
     <div class="otp-btn-row">
-      <button class="otp-btn otp-btn-verify" id="otpVerifyBtn" onclick="doVerifyOtp()" disabled><span id="otpVerifyLabel">Verified ✓</span></button>
+      <button class="otp-btn otp-btn-verify" id="otpVerifyBtn" onclick="doVerifyOtp()" disabled><span id="otpVerifyLabel">Verified</span></button>
     </div>
   </div>
 </div>
@@ -1099,8 +1099,6 @@ body { padding: 0 0 40px; }
       <div class="app-header-text"><div class="app-header-title">Account Manager</div><div class="app-header-subtitle">Keep Your Accounts Safe & Organized</div></div>
       <div class="app-header-actions">
         <button class="header-circle-btn hc-history" onclick="showHistoryModal()" title="Login History"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg></button>
-        <button class="header-circle-btn hc-key" onclick="showChangePasswordModal()" title="Change Password"><svg viewBox="0 0 24 24"><circle cx="7.5" cy="15.5" r="5.5"></circle><path d="m21 2-9.6 9.6"></path><path d="m15.5 7.5 3 3L22 7l-3-3"></path></svg></button>
-        <button class="header-circle-btn hc-logout" onclick="doLogout()" title="Logout"><svg viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path><polyline points="16 17 21 12 16 7"></polyline><line x1="21" y1="12" x2="9" y2="12"></line></svg></button>
       </div>
     </div>
     <div class="header-wave"></div>
@@ -1181,7 +1179,7 @@ function invalidateServices() { CACHE.services = null; CACHE.servicesTime = 0; }
 function invalidateAccounts(id) { if (id) delete CACHE.accounts[id]; else CACHE.accounts = {}; }
 
 if (location.protocol === 'file:' || location.protocol === 'content:') {
-  setTimeout(() => alert('⚠️ The website is running from file://. Please open it from a hosting URL (Firebase Hosting / GitHub Pages etc.).'), 500);
+  setTimeout(() => alert('The website is running from file://. Please open it from a hosting URL (Firebase Hosting / GitHub Pages etc.).'), 500);
 }
 
 // ═════ ENCRYPTION (per-user random key + legacy key for old data) ═════
@@ -1301,7 +1299,7 @@ async function restoreKeyFromCode(code) {
 }
 
 // ═════ SETTINGS (saved on this device + in your account) ═════
-const DEFAULT_SETTINGS = { lang: 'en', autoLock: true, autoLockMin: 5, fpView: false, clipClear: true, clipSec: 30, autoHide: true, reminder: true, reminderDays: 90, activityLog: true, lastBackupAt: '' };
+const DEFAULT_SETTINGS = { lang: 'en', autoLock: true, autoLockMin: 5, fpView: false, clipClear: true, clipSec: 30, autoHide: true, autoHideSec: 10, reminder: true, reminderDays: 90, activityLog: true, lastBackupAt: '' };
 let SETTINGS = Object.assign({}, DEFAULT_SETTINGS);
 try { const raw = localStorage.getItem('am_settings'); if (raw) Object.assign(SETTINGS, JSON.parse(raw)); } catch (e) {}
 function persistSettingsLocal() { try { localStorage.setItem('am_settings', JSON.stringify(SETTINGS)); } catch (e) {} }
@@ -1513,19 +1511,28 @@ async function importBackupObject(bk, onProgress) {
 }
 
 // ═════ CLIPBOARD AUTO-CLEAR ═════
-let _clipToken = 0, _clipPending = false;
+let _clipToken = 0, _clipPending = false, _clipTimer = null, _clipDue = 0;
 function scheduleClipboardClear() {
   if (!SETTINGS.clipClear) return;
-  const my = ++_clipToken; _clipPending = false;
-  setTimeout(() => { if (my === _clipToken) tryClearClipboard(); }, Math.max(5, Number(SETTINGS.clipSec) || 30) * 1000);
+  const my = ++_clipToken; _clipPending = false; clearTimeout(_clipTimer);
+  const sec = Math.max(5, Number(SETTINGS.clipSec) || 30);
+  _clipDue = Date.now() + sec * 1000;
+  _clipTimer = setTimeout(() => { if (my === _clipToken) { _clipPending = true; tryClearClipboard(); } }, sec * 1000);
 }
-function tryClearClipboard() {
-  if (!_clipToken) return;
-  if (document.visibilityState === 'visible' && (typeof document.hasFocus !== 'function' || document.hasFocus())) {
-    try { navigator.clipboard.writeText('').then(() => { _clipPending = false; }, () => { _clipPending = true; }); } catch (e) { _clipPending = true; }
-  } else _clipPending = true;
+async function _doClip() {
+  try { await navigator.clipboard.writeText(' '); return true; } catch (e) {}
+  try { const ta = document.createElement('textarea'); ta.value = ' '; ta.style.cssText = 'position:fixed;opacity:0;top:0'; document.body.appendChild(ta); ta.focus(); ta.select(); const ok = document.execCommand('copy'); ta.remove(); return !!ok; } catch (e) { return false; }
 }
-['visibilitychange', 'focus'].forEach(ev => window.addEventListener(ev, () => { if (_clipPending && document.visibilityState === 'visible') tryClearClipboard(); }));
+async function tryClearClipboard() {
+  if (!_clipToken || Date.now() < _clipDue) return;
+  if (document.visibilityState !== 'visible') { _clipPending = true; return; }
+  const ok = await _doClip();
+  if (ok) { _clipPending = false; _clipToken = 0; try { toast(SETTINGS.lang === 'bn' ? 'ক্লিপবোর্ড মুছে ফেলা হয়েছে' : 'Clipboard cleared', 'success'); } catch (e) {} try { logActivity('clipboard_clear', ''); } catch (e) {} }
+  else _clipPending = true;
+}
+['visibilitychange', 'focus', 'pageshow'].forEach(ev => window.addEventListener(ev, () => { if (_clipToken && document.visibilityState === 'visible') tryClearClipboard(); }));
+document.addEventListener('pointerdown', () => { if (_clipToken && _clipPending) tryClearClipboard(); }, true);
+setInterval(() => { if (_clipToken && Date.now() >= _clipDue) tryClearClipboard(); }, 2000);
 
 
 // ═════ UTIL ═════
@@ -1574,9 +1581,9 @@ function closeToast(el, instant) {
 }
 function renderLogoHtml(logoType, logoData, fallbackIcon) {
   if ((logoType === 'url' || logoType === 'base64' || logoType === 'upload' || (logoData && String(logoData).indexOf('data:image/') === 0)) && logoData && logoData.length > 5) {
-    return `<img src="${esc(logoData)}" alt="logo" loading="lazy" onerror="this.style.display='none';this.parentNode.innerHTML='<span>${fallbackIcon || '📁'}</span>';">`;
+    return `<img src="${esc(logoData)}" alt="logo" loading="lazy" onerror="this.style.display='none';this.parentNode.innerHTML='<span class=emoji-blue>${fallbackIcon || '📁'}</span>';">`;
   }
-  return `<span>${fallbackIcon || '📁'}</span>`;
+  return `<span class="emoji-blue">${fallbackIcon || '📁'}</span>`;
 }
 function renderSvcLoading(iconHtml, title, sub, compact) {
   return `
@@ -1762,10 +1769,10 @@ function checkPasswordMatch(prefix) {
   if (!cf.value) return;
   if (pw.value === cf.value && pw.value.length > 0) {
     cf.classList.add('success'); pw.classList.add('success');
-    if (hint) { hint.textContent = '✓ Passwords match'; hint.classList.add('show', 'match'); }
+    if (hint) { hint.textContent = 'Passwords match'; hint.classList.add('show', 'match'); }
   } else {
     cf.classList.add('error'); pw.classList.add('error');
-    if (hint) { hint.textContent = '✕ Passwords do not match'; hint.classList.add('show', 'mismatch'); }
+    if (hint) { hint.textContent = 'Passwords do not match'; hint.classList.add('show', 'mismatch'); }
   }
 }
 
@@ -1779,6 +1786,7 @@ function showRegisterScreen() {
   setEyeIcon(document.getElementById('regCnfEye'), false);
 }
 function showLoginScreen() {
+  { const fc = document.getElementById('fpCover'); if (fc) fc.remove(); }
   document.querySelectorAll('.auth-screen').forEach(s => s.classList.remove('active'));
   document.getElementById('loginScreen').classList.add('active');
   document.getElementById('mainContainer').style.display = 'none';
@@ -1949,7 +1957,7 @@ async function doForgotResetPassword() {
     await sendPasswordResetEmail(auth, FORGOT_EMAIL);
     const sb = document.getElementById('forgotSuccessBox');
     const sm = document.getElementById('forgotSuccessMsg');
-    if (sm) sm.innerHTML = '<b>✅ Reset link sent!</b><br><br>A new email was sent to <b>' + esc(FORGOT_EMAIL) + '</b>.<br><br>Check your email and click the <b>Reset password</b> link.<br><br><span style="color:#FCD34D;">⚠️ The link is valid for 1 hour.</span>';
+    if (sm) sm.innerHTML = '<b>Reset link sent!</b><br><br>A new email was sent to <b>' + esc(FORGOT_EMAIL) + '</b>.<br><br>Check your email and click the <b>Reset password</b> link.<br><br><span style="color:#FCD34D;">' + ico('warn', 14) + ' The link is valid for 1 hour.</span>';
     if (sb) sb.classList.add('show');
     btn.disabled = false; btn.innerHTML = 'Resend Reset Link';
   } catch (e) {
@@ -1977,7 +1985,7 @@ function openOtpPopup() {
   document.querySelectorAll('#otpInputs .otp-input').forEach(i => { i.value = ''; i.classList.remove('error','loading','success','shake'); }); document.querySelectorAll('#otpInputs .otp-cell').forEach(c => c.classList.remove('verifying','done','fail'));
   if (statusEl) statusEl.innerHTML = '';
   if (verifyBtn) { verifyBtn.classList.remove('success'); verifyBtn.disabled = true; }
-  if (verifyLabel) verifyLabel.textContent = 'Verified ✓';
+  if (verifyLabel) verifyLabel.textContent = 'Verified';
   overlayEl.classList.add('active');
   startResendTimer();
   setTimeout(() => { const f = document.querySelector('#otpInputs .otp-input[data-idx="0"]'); if (f) f.focus(); }, 200);
@@ -2069,7 +2077,7 @@ function showOtpStatus(type, msg) {
   const row = document.getElementById('otpStatusRow');
   if (!row) return;
   if (type === 'loading') row.innerHTML = `<div class="otp-status-loading"><div class="spinner"></div><span>Waiting for verification...</span></div>`;
-  else if (type === 'success') row.innerHTML = `<div class="otp-status-success"><svg viewBox="0 0 24 24"><polyline pathLength="1" points="20 6 9 17 4 12"></polyline></svg><span>${esc(msg || 'Verified ✓')}</span></div>`;
+  else if (type === 'success') row.innerHTML = `<div class="otp-status-success"><svg viewBox="0 0 24 24"><polyline pathLength="1" points="20 6 9 17 4 12"></polyline></svg><span>${esc(msg || 'Verified')}</span></div>`;
   else if (type === 'error') row.innerHTML = `<div class="otp-status-error"><svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg><span>${esc(msg || 'Error')}</span></div>`;
   else row.innerHTML = '';
 }
@@ -2090,8 +2098,8 @@ async function doVerifyOtp() {
     if (res.success) {
       const cl = [...document.querySelectorAll('#otpInputs .otp-cell')];
       for (let k = 0; k < cl.length; k++) { cl[k].classList.add('verifying'); await _sleep(380); cl[k].classList.remove('verifying'); cl[k].classList.add('done'); }
-      showOtpStatus('success', 'Verified ✓');
-      if (verifyBtn) { verifyBtn.classList.add('success'); verifyBtn.innerHTML = 'Verified ✓'; }
+      showOtpStatus('success', 'Verified');
+      if (verifyBtn) { verifyBtn.classList.add('success'); verifyBtn.innerHTML = 'Verified'; }
       OTP_IS_VERIFYING = false;
       setTimeout(() => completeOtpFlow(), 500);
     } else {
@@ -2125,7 +2133,7 @@ async function completeOtpFlow() {
   if (ctx.mode === 'login' || ctx.mode === 'register') window.__freshLogin = true;
   closeOtpPopup();
   if (ctx.mode === 'register') {
-    try { await createUserWithEmailAndPassword(auth, ctx.email, ctx.password); toast('✅ Registration successful', 'success'); }
+    try { await createUserWithEmailAndPassword(auth, ctx.email, ctx.password); toast('Registration successful', 'success'); }
     catch (e) {
       showRegisterScreen();
       let msg = e.message || 'Registration failed';
@@ -2134,7 +2142,7 @@ async function completeOtpFlow() {
       showAuthError('register', msg);
     }
   } else if (ctx.mode === 'login') {
-    try { if (auth.currentUser) await enterApp(auth.currentUser, true); else await signInWithEmailAndPassword(auth, ctx.email, ctx.password); toast('✅ Login successful', 'success'); }
+    try { if (auth.currentUser) await enterApp(auth.currentUser, true); else await signInWithEmailAndPassword(auth, ctx.email, ctx.password); toast('Login successful', 'success'); }
     catch (e) { showLoginScreen(); showAuthError('login', 'Login failed: ' + (e.message || 'unknown')); }
   } else if (ctx.mode === 'forgot') {
     await afterForgotOtpSuccess();
@@ -2142,10 +2150,12 @@ async function completeOtpFlow() {
     try {
       if (auth.currentUser) {
         await updatePassword(auth.currentUser, ctx.newPassword);
-        toast('✅ Password changed', 'success');
+        toast('Password changed', 'success'); logActivity('password_change', '');
         backupToSheets({ action: 'updatePassword', email: ctx.email });
       }
     } catch (e) { toast('Password change failed: ' + (e.message || ''), 'error'); }
+  } else if (ctx.mode === 'recovery') {
+    await showRecoveryCode();
   } else if (ctx.mode === 'deviceLogout') {
     try {
       if (ctx.sessionId) {
@@ -2155,7 +2165,7 @@ async function completeOtpFlow() {
         await updateDoc(sref, { active: false, logoutAt });
         try { if (sd.deviceId) { const dq = await getDocs(query(collection(db, 'sessions'), where('uid', '==', CURRENT_USER_UID), where('deviceId', '==', sd.deviceId))); for (const dd of dq.docs) { if (dd.id !== ctx.sessionId && dd.data().active !== false) await updateDoc(dd.ref, { active: false, logoutAt }); } } } catch (e) {}
         await writeHistory('logout', { address: sessionAddress(sd), gpsAddress: sessionGpsText(sd), ip: sd.ip || '', org: sd.org || '', country: sd.country || '', region: sd.region || '', city: sd.city || '', deviceName: sd.deviceName || '', deviceType: sd.deviceType || '', browser: sd.browser || '', userAgent: sd.userAgent || '', sessionId: ctx.sessionId, sessionEndAt: logoutAt, durationMin: sd.loginAt ? Math.floor((Date.now() - new Date(sd.loginAt).getTime()) / 60000) : 0 });
-        toast('✅ That device was logged out', 'success');
+        toast('That device was logged out', 'success');
         setTimeout(() => showHistoryModal(), 300);
       }
     } catch (e) { toast('Logout failed: ' + (e.message || ''), 'error'); }
@@ -2542,6 +2552,7 @@ async function fsAddService(name, icon, fieldsArray, logoType, logoData, extra) 
   if (existing.some(s => (s.parentId || '') === parentId && (s.name || '').toLowerCase() === (name || '').toLowerCase())) throw new Error(isGroup ? 'A group with this name already exists' : 'A service with this name already exists');
   const now = new Date().toISOString();
   const fields = Array.isArray(fieldsArray) ? fieldsArray : DEFAULT_FIELDS.slice();
+  logActivity(isGroup ? 'service_add' : 'service_add', name);
   const docData = { ownerId: CURRENT_USER_UID, name, icon: icon || '📁', fields, logoType: logoType || 'url', logoData: logoData || '', parentId, isGroup, createdAt: now, updatedAt: now };
   const ref = await addDoc(collection(db, 'services'), docData);
   backupToSheets({ action: 'addService', serviceId: ref.id, parentId, isGroup, ownerId: CURRENT_USER_UID, name, icon: icon || '📁', fields: fields.join(','), logoType: logoType || 'url', logoData: logoData || '', createdAt: now });
@@ -2555,6 +2566,7 @@ async function fsUpdateService(serviceId, name, icon, fieldsArray, logoType, log
   if (existing.some(s => s.id !== serviceId && (s.parentId || '') === curParent && (s.name || '').toLowerCase() === (name || '').toLowerCase())) throw new Error('Another service with this name already exists');
   const now = new Date().toISOString();
   const fields = Array.isArray(fieldsArray) ? fieldsArray : DEFAULT_FIELDS.slice();
+  logActivity('service_edit', name);
   const updateData = { name, icon: icon || '📁', fields, updatedAt: now };
   if (logoType !== undefined) updateData.logoType = logoType;
   if (logoData !== undefined) updateData.logoData = logoData;
@@ -2737,7 +2749,7 @@ function copyText(text, btnEl) {
       btnEl.classList.add('copied');
       setTimeout(() => { btnEl.innerHTML = orig; btnEl.className = origCls; }, 1400);
     }
-    toast('Copied! 📋', 'success');
+    toast('Copied!', 'success');
     scheduleClipboardClear();
     logActivity('copy', (CURRENT_SERVICE && CURRENT_SERVICE.name) || '');
   };
@@ -2818,7 +2830,7 @@ async function loadServices(forceRefresh) {
   } catch (e) {
     toast('Failed: ' + e.message, 'error');
     const grid = document.getElementById('servicesGrid');
-    if (grid) grid.innerHTML = `<div class="empty"><div class="em-icon">❌</div><div class="em-text">Failed: ${esc(e.message)}</div></div>`;
+    if (grid) grid.innerHTML = `<div class="empty"><div class="em-icon"><svg class="" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9 9l6 6M15 9l-6 6"/></svg></div><div class="em-text">Failed: ${esc(e.message)}</div></div>`;
   }
 }
 
@@ -2831,7 +2843,7 @@ function renderServicesGrid() {
   if (badge) badge.textContent = plural(items.length, 'service');
   if (!grid) return;
   grid.style.gridAutoRows = items.length === 0 ? 'auto' : '';
-  if (items.length === 0) { grid.innerHTML = CURRENT_GROUP ? `<div class="empty"><div class="em-icon">📭</div><div class="em-text">No services in this group yet.<br>Click <b>"Add Service"</b>.</div></div>` : `<div class="empty"><div class="em-icon">📭</div><div class="em-text">No services yet.<br>Click <b>"Add Service"</b>.</div></div>`; return; }
+  if (items.length === 0) { grid.innerHTML = CURRENT_GROUP ? `<div class="empty"><div class="em-icon"><svg class="" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 13l3-8h12l3 8v6H3z"/><path d="M3 13h5l1 3h6l1-3h5"/></svg></div><div class="em-text">No services in this group yet.<br>Click <b>"Add Service"</b>.</div></div>` : `<div class="empty"><div class="em-icon"><svg class="" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 13l3-8h12l3 8v6H3z"/><path d="M3 13h5l1 3h6l1-3h5"/></svg></div><div class="em-text">No services yet.<br>Click <b>"Add Service"</b>.</div></div>`; return; }
   grid.innerHTML = items.map(s => s.isGroup ? `
     <div class="service-card is-group" onclick="openGroup('${esc(s.id)}')">
       <div class="svc-icon-wrap">${renderLogoHtml(s.logoType, s.logoData, s.icon)}</div>
@@ -2840,7 +2852,7 @@ function renderServicesGrid() {
     </div>` : `
     <div class="service-card" onclick="openService('${esc(s.id)}')">
       <div class="svc-icon-wrap">${renderLogoHtml(s.logoType, s.logoData, s.icon)}</div>
-      <div class="svc-info"><div class="svc-name">${esc(s.name)}</div><div class="svc-subtitle acc">👤 ${plural(s.accountCount, 'account')}</div></div>
+      <div class="svc-info"><div class="svc-name">${esc(s.name)}</div><div class="svc-subtitle acc"><svg class="mini-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/></svg> ${plural(s.accountCount, 'account')}</div></div>
       <span class="svc-arrow">›</span>
     </div>`).join('');
 }
@@ -2953,13 +2965,13 @@ async function viewAllAccounts(forceRefresh) {
     renderAccountsList(listEl, badge);
   } catch (e) {
     toast('Failed: ' + e.message, 'error');
-    listEl.innerHTML = `<div class="sp-empty"><div class="em-icon">❌</div><div class="em-text">Failed: ${esc(e.message)}</div></div>`;
+    listEl.innerHTML = `<div class="sp-empty"><div class="em-icon"><svg class="" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9 9l6 6M15 9l-6 6"/></svg></div><div class="em-text">Failed: ${esc(e.message)}</div></div>`;
   }
 }
 
 function renderAccountsList(listEl, badge) {
   if (badge) badge.textContent = CURRENT_ACCOUNTS.length + ' Account' + (CURRENT_ACCOUNTS.length !== 1 ? 's' : '');
-  if (CURRENT_ACCOUNTS.length === 0) { listEl.innerHTML = `<div class="sp-empty"><div class="em-icon">📭</div><div class="em-text">No accounts yet.<br>Click <b>"Add New"</b>.</div></div>`; return; }
+  if (CURRENT_ACCOUNTS.length === 0) { listEl.innerHTML = `<div class="sp-empty"><div class="em-icon"><svg class="" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 13l3-8h12l3 8v6H3z"/><path d="M3 13h5l1 3h6l1-3h5"/></svg></div><div class="em-text">No accounts yet.<br>Click <b>"Add New"</b>.</div></div>`; return; }
   const serviceName = CURRENT_SERVICE.name || 'Account';
   const isEmail = isEmailLike();
   const lockSvg = `<svg viewBox="0 0 24 24"><path d="M12 2C9.243 2 7 4.243 7 7v2H6a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-9a2 2 0 0 0-2-2h-1V7c0-2.757-2.243-5-5-5zm-3 5c0-1.654 1.346-3 3-3s3 1.346 3 3v2H9V7z"/></svg>`;
@@ -2988,7 +3000,7 @@ function renderFieldSelection() {
   const chips = _fieldState.map((f, idx) => {
     const cls = f.keep ? (f.isCustom ? 'custom keep' : 'keep') : 'removed';
     const removeBtn = f.isCustom ? `<span class="chip-remove" onclick="event.stopPropagation();removeCustomField(${idx})">×</span>` : '';
-    return `<div class="field-chip ${cls}" onclick="toggleFieldKeep(${idx})"><span class="chip-icon">${f.keep ? '✓' : '✕'}</span><span>${esc(f.label)}</span>${removeBtn}</div>`;
+    return `<div class="field-chip ${cls}" onclick="toggleFieldKeep(${idx})"><span class="chip-icon">${f.keep ? ico('check', 14) : ico('x', 14)}</span><span>${esc(f.label)}</span>${removeBtn}</div>`;
   }).join('');
   container.innerHTML = `
     <div class="field-selection-title"><svg viewBox="0 0 24 24" style="width:14px;height:14px;fill:#60A5FA;"><path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25z"/></svg>Account Fields<span class="hint">Tap to toggle</span></div>
@@ -3030,7 +3042,7 @@ function updateLogoPreview() {
   if (type === 'url') { const inp = document.getElementById('logoUrlInput'); if (inp) data = inp.value.trim(); }
   _currentLogoData = data;
   if (type === 'url' && data) {
-    previewEl.innerHTML = `<img src="${esc(data)}" onerror="this.parentNode.innerHTML='❓';">`;
+    previewEl.innerHTML = `<img src="${esc(data)}" onerror="this.parentNode.innerHTML='?';">`;
     if (titleEl) titleEl.textContent = 'URL Logo';
     if (subEl) subEl.textContent = data.length > 40 ? data.substring(0, 40) + '...' : data;
   } else if (type === 'upload' && data && data.indexOf('data:image/') === 0) {
@@ -3052,7 +3064,7 @@ function onLogoFileSelected(input) {
   const reader = new FileReader();
   _logoBusy = true;
   reader.onerror = function() { _logoBusy = false; toast('Could not read the image', 'error'); };
-  reader.onload = function(ev) { compressImage(ev.target.result, 400, 0.85, function(compressed) { _logoBusy = false; if (!compressed) { toast('Could not load the image, try another one', 'error'); return; } _currentLogoData = compressed; _uploadData = compressed; updateLogoPreview(); toast('✅ Image Loaded', 'success'); }); };
+  reader.onload = function(ev) { compressImage(ev.target.result, 400, 0.85, function(compressed) { _logoBusy = false; if (!compressed) { toast('Could not load the image, try another one', 'error'); return; } _currentLogoData = compressed; _uploadData = compressed; updateLogoPreview(); toast('Image loaded', 'success'); }); };
   reader.readAsDataURL(file);
 }
 function compressImage(base64, maxSize, quality, callback) {
@@ -3105,7 +3117,7 @@ function showAddService() {
             <button type="button" class="addsvc-tab" data-tab="upload" onclick="switchLogoTab('upload')">Upload</button>
           </div>
           <div class="addsvc-tab-content active" data-content="url"><div class="addsvc-url-field"><input id="logoUrlInput" type="text" placeholder="Image URL" oninput="onLogoUrlInput(this.value)"></div></div>
-          <div class="addsvc-tab-content" data-content="upload"><label class="addsvc-upload-btn"><span class="up-icon">🖼️</span><span>Tap to Choose</span><input type="file" accept="image/*" onchange="onLogoFileSelected(this)"></label></div>
+          <div class="addsvc-tab-content" data-content="upload"><label class="addsvc-upload-btn"><span class="up-icon"><svg class="" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-8 9"/></svg></span><span>Tap to Choose</span><input type="file" accept="image/*" onchange="onLogoFileSelected(this)"></label></div>
         </div>
         <div class="addsvc-preview"><div class="addsvc-preview-img" id="logoPreviewImg"></div><div class="addsvc-preview-info"><div class="addsvc-preview-title" id="logoPreviewTitle">Default</div><div class="addsvc-preview-sub" id="logoPreviewSub">No logo</div></div></div>
         <div id="svcFieldsWrap"><label class="addsvc-label">Account Fields</label>
@@ -3134,10 +3146,10 @@ async function submitAddService() {
   btn.disabled = true; btn.innerHTML = '<span class="loading"></span> Saving...';
   try {
     await fsAddService(name, isGroup ? '🗂️' : '📁', selectedFields, logoType, logoData, { isGroup, parentId: CURRENT_GROUP || '' });
-    invalidateServices(); toast(isGroup ? 'Group Service added ✅' : 'Service added ✅', 'success');
+    invalidateServices(); toast(isGroup ? 'Group Service added' : 'Service added', 'success');
     isModalLoading = false; closeModal(); await loadServices(true);
   } catch (e) {
-    toast('⚠️ ' + e.message, 'error');
+    toast(e.message, 'warning');
     isModalLoading = false; btn.disabled = false; btn.innerHTML = 'Save';
   }
 }
@@ -3145,11 +3157,11 @@ async function submitAddService() {
 // ═════ MANAGE SERVICES ═════
 async function showManageServices() {
   if (isModalOpen) return;
-  openModal(`<div class="modal-header"><h2>⚙️ Manage Services</h2><button class="close-btn" onclick="closeModal()">×</button></div>${renderSvcLoading('<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h0a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h0a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v0a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>', 'Loading Services...', 'Please wait', true)}`);
+  openModal(`<div class="modal-header"><h2><svg class="h-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg> Manage Services</h2><button class="close-btn" onclick="closeModal()">×</button></div>${renderSvcLoading('<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h0a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h0a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v0a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>', 'Loading Services...', 'Please wait', true)}`);
   try {
     const [arr] = await Promise.all([fsGetAllServices(), new Promise(r => setTimeout(r, 600))]);
     SERVICES = arr; CACHE.services = arr; CACHE.servicesTime = Date.now();
-    if (SERVICES.length === 0) { document.getElementById('modalContent').innerHTML = `<div class="modal-header"><h2>⚙️ Manage</h2><button class="close-btn" onclick="closeModal()">×</button></div><div class="empty"><div class="em-icon">📭</div><div class="em-text">No services.</div></div>`; return; }
+    if (SERVICES.length === 0) { document.getElementById('modalContent').innerHTML = `<div class="modal-header"><h2><svg class="h-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg> Manage</h2><button class="close-btn" onclick="closeModal()">×</button></div><div class="empty"><div class="em-icon"><svg class="" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 13l3-8h12l3 8v6H3z"/><path d="M3 13h5l1 3h6l1-3h5"/></svg></div><div class="em-text">No services.</div></div>`; return; }
     const mCard = (s, indent) => `
       <div class="account-card" style="${indent ? 'margin-left:22px;border-left:3px solid #8B5CF6;' : ''}">
         <div class="logo-box" style="width:44px;height:44px;border-radius:12px;background:#fff;border:1px solid #60A5FA;display:flex;align-items:center;justify-content:center;font-size:22px;flex-shrink:0;overflow:hidden;">${renderLogoHtml(s.logoType, s.logoData, s.icon)}</div>
@@ -3159,7 +3171,7 @@ async function showManageServices() {
     const idSet = new Set(SERVICES.map(x => x.id));
     const tops = SERVICES.filter(x => !x.parentId || !idSet.has(x.parentId));
     const list = tops.map(t => mCard(t, false) + (t.isGroup ? SERVICES.filter(c => c.parentId === t.id).map(c => mCard(c, true)).join('') : '')).join('');
-    document.getElementById('modalContent').innerHTML = `<div class="modal-header"><h2>⚙️ Manage Services</h2><button class="close-btn" onclick="closeModal()">×</button></div>${list}`;
+    document.getElementById('modalContent').innerHTML = `<div class="modal-header"><h2><svg class="h-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg> Manage Services</h2><button class="close-btn" onclick="closeModal()">×</button></div>${list}`;
   } catch (e) { closeModal(); }
 }
 async function editService(id, btnEl) {
@@ -3190,13 +3202,13 @@ async function editService(id, btnEl) {
             <button type="button" class="addsvc-tab ${_currentLogoType === 'upload' ? 'active' : ''}" data-tab="upload" onclick="switchLogoTab('upload')">Upload</button>
           </div>
           <div class="addsvc-tab-content ${_currentLogoType === 'url' ? 'active' : ''}" data-content="url"><div class="addsvc-url-field"><input id="logoUrlInput" type="text" value="${_currentLogoType === 'url' ? esc(_currentLogoData) : ''}" placeholder="Image URL" oninput="onLogoUrlInput(this.value)"></div></div>
-          <div class="addsvc-tab-content ${_currentLogoType === 'upload' ? 'active' : ''}" data-content="upload"><label class="addsvc-upload-btn"><span class="up-icon">🖼️</span><span>Tap to Choose</span><input type="file" accept="image/*" onchange="onLogoFileSelected(this)"></label></div>
+          <div class="addsvc-tab-content ${_currentLogoType === 'upload' ? 'active' : ''}" data-content="upload"><label class="addsvc-upload-btn"><span class="up-icon"><svg class="" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-8 9"/></svg></span><span>Tap to Choose</span><input type="file" accept="image/*" onchange="onLogoFileSelected(this)"></label></div>
         </div>
         <div class="addsvc-preview"><div class="addsvc-preview-img" id="logoPreviewImg"></div><div class="addsvc-preview-info"><div class="addsvc-preview-title" id="logoPreviewTitle">Current Logo</div><div class="addsvc-preview-sub" id="logoPreviewSub">${_currentLogoType === 'url' ? 'URL' : 'Uploaded'}</div></div></div>
         <label class="addsvc-label">Account Fields</label>
         <div id="fieldSelectionBox" class="field-selection-box"></div>
         <div class="addsvc-actions">
-          <button class="addsvc-btn addsvc-btn-delete" onclick="confirmDeleteService('${esc(s.id)}', '${esc(s.name).replace(/'/g, "\\'")}')">🗑️ Delete</button>
+          <button class="addsvc-btn addsvc-btn-delete" onclick="confirmDeleteService('${esc(s.id)}', '${esc(s.name).replace(/'/g, "\\'")}')"><svg class="h-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16"/><path d="M9 7V4h6v3"/><path d="M6 7l1 13h10l1-13"/><path d="M10 11v6M14 11v6"/></svg> Delete</button>
           <button class="addsvc-btn addsvc-btn-save" id="editSvcBtn" onclick="submitEditService('${esc(s.id)}')">Save</button>
         </div>
       </div>
@@ -3228,19 +3240,19 @@ async function submitEditService(id) {
   try {
     await fsUpdateService(id, name, '📁', selectedFields, logoType, logoData);
     invalidateServices(); invalidateAccounts(id);
-    toast('Service updated ✅', 'success');
+    toast('Service updated', 'success');
     isModalLoading = false; closeModal(); await loadServices(true);
   } catch (e) {
-    toast('⚠️ ' + e.message, 'error');
+    toast(e.message, 'warning');
     isModalLoading = false; btn.disabled = false; btn.innerHTML = orig;
   }
 }
 function confirmDeleteService(id, name) {
   const _s = SERVICES.find(x => x.id === id); const _grp = !!(_s && _s.isGroup);
   document.getElementById('modalContent').innerHTML = `
-    <div class="modal-header"><h2>⚠️ Confirm Delete</h2><button class="close-btn" onclick="closeModal()">×</button></div>
+    <div class="modal-header"><h2><svg class="h-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l10 18H2z"/><path d="M12 10v5M12 18h.01"/></svg> Confirm Delete</h2><button class="close-btn" onclick="closeModal()">×</button></div>
     <p style="margin-bottom:14px;line-height:1.6;font-size:0.9rem;color:#94A8C7;"><b style="color:#fff;">"${esc(name)}"</b> ${_grp ? 'and all services and accounts inside it' : 'and all its accounts'} will be moved to Trash. You can restore them within 30 days.</p>
-    <div class="btn-row"><button class="btn btn-cancel" onclick="closeModal()">Cancel</button><button class="btn btn-danger" id="delSvcBtn" onclick="doDeleteService('${esc(id)}')">🗑️ Delete</button></div>`;
+    <div class="btn-row"><button class="btn btn-cancel" onclick="closeModal()">Cancel</button><button class="btn btn-danger" id="delSvcBtn" onclick="doDeleteService('${esc(id)}')"><svg class="h-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16"/><path d="M9 7V4h6v3"/><path d="M6 7l1 13h10l1-13"/><path d="M10 11v6M14 11v6"/></svg> Delete</button></div>`;
 }
 async function doDeleteService(id) {
   if (isModalLoading) return;
@@ -3254,7 +3266,7 @@ async function doDeleteService(id) {
     isModalLoading = false; closeModal(); await loadServices(true);
   } catch (e) {
     toast('Failed: ' + e.message, 'error');
-    isModalLoading = false; btn.disabled = false; btn.innerHTML = '🗑️ Delete';
+    isModalLoading = false; btn.disabled = false; btn.innerHTML = '<svg class="h-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16"/><path d="M9 7V4h6v3"/><path d="M6 7l1 13h10l1-13"/><path d="M10 11v6M14 11v6"/></svg> Delete';
   }
 }
 
@@ -3325,11 +3337,11 @@ async function submitAddAccount() {
         if (cur && cur === old) dupFound.push(fieldLabel(k) + ': ' + params[k]);
       }
     });
-    if (dupFound.length > 0) { toast('⚠️ Duplicate → ' + dupFound.join(' | '), 'error'); isModalLoading = false; if (btn) { btn.disabled = false; btn.innerHTML = orig; } return; }
+    if (dupFound.length > 0) { toast('Duplicate: ' + dupFound.join(' | '), 'warning'); isModalLoading = false; if (btn) { btn.disabled = false; btn.innerHTML = orig; } return; }
     if (btn) btn.innerHTML = '<span class="loading"></span> Saving...';
     await fsAddAccount(params);
     invalidateAccounts(svc.id); invalidateServices();
-    toast('Account added ✅', 'success');
+    toast('Account added', 'success');
     isModalLoading = false; closeModal(); viewAllAccounts(true);
   } catch (e) {
     toast('Failed: ' + e.message, 'error');
@@ -3445,7 +3457,7 @@ async function editAccount(accId, btnEl) {
   if (btnEl) { btnEl.disabled = true; btnEl.innerHTML = 'Loading...'; }
   try {
     const res = await fsGetAccountById(accId);
-    if (!res) { toast('Failed', 'error'); if (btnEl) { btnEl.disabled = false; btnEl.innerHTML = '✏️ Edit'; } return; }
+    if (!res) { toast('Failed', 'error'); if (btnEl) { btnEl.disabled = false; btnEl.innerHTML = '<svg class="h-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg> Edit'; } return; }
     if (LIVE_OTP_TIMER) { clearInterval(LIVE_OTP_TIMER); LIVE_OTP_TIMER = null; }
     const svc = CURRENT_SERVICE;
     let fields = svc.fields;
@@ -3479,7 +3491,7 @@ async function editAccount(accId, btnEl) {
         </div>
       </div>`;
     setTimeout(() => { const i = document.querySelector('.editacc-body input, .editacc-body textarea'); if (i) i.focus(); document.querySelectorAll('.editacc-eye-btn').forEach(b => setEyeIcon(b, false)); }, 180);
-  } catch (e) { toast('Error', 'error'); if (btnEl) { btnEl.disabled = false; btnEl.innerHTML = '✏️ Edit'; } }
+  } catch (e) { toast('Error', 'error'); if (btnEl) { btnEl.disabled = false; btnEl.innerHTML = '<svg class="h-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg> Edit'; } }
 }
 function toggleEditPw(fieldId, btn) { const input = document.getElementById(fieldId); if (!input) return; if (input.type === 'password') { input.type = 'text'; setEyeIcon(btn, true); } else { input.type = 'password'; setEyeIcon(btn, false); } }
 async function submitEditAccount(id) {
@@ -3511,11 +3523,11 @@ async function submitEditAccount(id) {
         if (cur && cur === old) dupFound.push(fieldLabel(k) + ': ' + params[k]);
       }
     });
-    if (dupFound.length > 0) { toast('⚠️ Duplicate → ' + dupFound.join(' | '), 'error'); isModalLoading = false; if (btn) { btn.disabled = false; btn.innerHTML = orig; } return; }
+    if (dupFound.length > 0) { toast('Duplicate: ' + dupFound.join(' | '), 'warning'); isModalLoading = false; if (btn) { btn.disabled = false; btn.innerHTML = orig; } return; }
     if (btn) btn.innerHTML = '<span class="loading"></span> Saving...';
     await fsUpdateAccount(id, params);
     invalidateAccounts(svc.id);
-    toast('Account updated ✅', 'success');
+    toast('Account updated', 'success');
     isModalLoading = false; closeModal(); viewAllAccounts(true);
   } catch (e) { toast('Failed: ' + e.message, 'error'); isModalLoading = false; if (btn) { btn.disabled = false; btn.innerHTML = orig; } }
 }
@@ -3526,9 +3538,9 @@ function confirmDeleteAccount(id) {
   const modalEl = document.getElementById('modalContent');
   modalEl.classList.remove('premium-modal-wrap', 'addsvc-modal-wrap', 'editacc-modal-wrap');
   modalEl.innerHTML = `
-    <div class="modal-header"><h2>⚠️ Confirm Delete</h2><button class="close-btn" onclick="closeModal()">×</button></div>
+    <div class="modal-header"><h2><svg class="h-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l10 18H2z"/><path d="M12 10v5M12 18h.01"/></svg> Confirm Delete</h2><button class="close-btn" onclick="closeModal()">×</button></div>
     <p style="margin-bottom:14px;line-height:1.6;font-size:0.9rem;color:#94A8C7;">This account will be moved to Trash. You can restore it within 30 days.</p>
-    <div class="btn-row"><button class="btn btn-cancel" onclick="closeModal()">Cancel</button><button class="btn btn-danger" id="delAccBtn" onclick="doDeleteAccount('${esc(id)}')">🗑️ Delete</button></div>`;
+    <div class="btn-row"><button class="btn btn-cancel" onclick="closeModal()">Cancel</button><button class="btn btn-danger" id="delAccBtn" onclick="doDeleteAccount('${esc(id)}')"><svg class="h-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16"/><path d="M9 7V4h6v3"/><path d="M6 7l1 13h10l1-13"/><path d="M10 11v6M14 11v6"/></svg> Delete</button></div>`;
 }
 async function doDeleteAccount(id) {
   if (isModalLoading) return;
@@ -3540,7 +3552,7 @@ async function doDeleteAccount(id) {
     invalidateAccounts(CURRENT_SERVICE.id); invalidateServices();
     toast('Moved to Trash', 'success');
     isModalLoading = false; closeModal(); viewAllAccounts(true);
-  } catch (e) { toast('Failed: ' + e.message, 'error'); isModalLoading = false; btn.disabled = false; btn.innerHTML = '🗑️ Delete'; }
+  } catch (e) { toast('Failed: ' + e.message, 'error'); isModalLoading = false; btn.disabled = false; btn.innerHTML = '<svg class="h-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16"/><path d="M9 7V4h6v3"/><path d="M6 7l1 13h10l1-13"/><path d="M10 11v6M14 11v6"/></svg> Delete'; }
 }
 
 // ═════ DUPLICATE ═════
@@ -3653,7 +3665,7 @@ async function runGlobalSearch() {
       if (GLOBAL_SEARCH_TYPE === 'phone') match = (a.phone || '').toLowerCase().includes(ql);
       if (match) results.push({ serviceId: svc.id, service: svc.name, icon: svc.icon || '📁', logoType: svc.logoType || 'url', logoData: svc.logoData || '', id: a.id, email: a.email || '', username: a.username || '', phone: a.phone || '' });
     });
-    if (results.length === 0) { resultEl.innerHTML = '<div class="empty" style="padding:20px;"><div class="em-icon">🔍</div><div class="em-text">No results</div></div>'; return; }
+    if (results.length === 0) { resultEl.innerHTML = '<div class="empty" style="padding:20px;"><div class="em-icon"><svg class="" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg></div><div class="em-text">No results</div></div>'; return; }
     resultEl.innerHTML = `<div class="small-text mb-12">Found <b style="color:#60A5FA;">${results.length}</b></div>${results.map(r => `<div class="account-card clickable" onclick="openResult('${esc(r.serviceId)}')"><div class="logo-box" style="width:40px;height:40px;border-radius:10px;background:#fff;border:1px solid #60A5FA;display:flex;align-items:center;justify-content:center;font-size:20px;flex-shrink:0;overflow:hidden;">${renderLogoHtml(r.logoType, r.logoData, r.icon)}</div><div class="acc-info" style="margin-left:10px;"><div class="acc-title">${esc(r.service)}</div><div class="acc-sub">${esc(r.email || r.username || r.phone || '')}</div></div><button class="open-btn">Open</button></div>`).join('')}`;
   } catch (e) { toast('Search failed: ' + e.message, 'error'); }
   finally { btn.disabled = false; btn.innerHTML = '<svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>'; }
@@ -3690,7 +3702,7 @@ async function runServiceSearch() {
       }
       return false;
     });
-    if (matches.length === 0) resultEl.innerHTML = '<div class="empty" style="padding:20px;"><div class="em-icon">🔍</div><div class="em-text">No results</div></div>';
+    if (matches.length === 0) resultEl.innerHTML = '<div class="empty" style="padding:20px;"><div class="em-icon"><svg class="" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg></div><div class="em-text">No results</div></div>';
     else resultEl.innerHTML = `<div class="small-text mb-12">Found <b style="color:#60A5FA;">${matches.length}</b></div>${matches.map(a => `<div class="sp-account-card" style="margin-bottom:6px;" onclick="closeModal();setTimeout(()=>showAccountDetails('${esc(a.id)}'),100)"><div class="sp-account-icon" style="width:36px;height:36px;font-size:18px;">${renderLogoHtml(CURRENT_SERVICE.logoType, CURRENT_SERVICE.logoData, CURRENT_SERVICE.icon)}</div><div class="sp-account-info"><div class="sp-account-title">${esc(a.email || a.username || a.phone || '(no data)')}</div></div><button class="sp-details-btn">Details</button></div>`).join('')}`;
   } catch (e) { toast('Search failed: ' + e.message, 'error'); }
   finally { btn.disabled = false; btn.innerHTML = '<svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>'; }
@@ -3705,7 +3717,7 @@ async function showAllAccounts() {
     await loadServices(true);
     let total = 0; SERVICES.forEach(s => total += (s.accountCount || 0));
     const listEl = document.getElementById('allAccountsList');
-    if (SERVICES.length === 0) { listEl.innerHTML = '<div class="empty"><div class="em-icon">📭</div><div class="em-text">No services yet</div></div>'; return; }
+    if (SERVICES.length === 0) { listEl.innerHTML = '<div class="empty"><div class="em-icon"><svg class="" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 13l3-8h12l3 8v6H3z"/><path d="M3 13h5l1 3h6l1-3h5"/></svg></div><div class="em-text">No services yet</div></div>'; return; }
     listEl.innerHTML = `<div style="text-align:center;padding:16px;margin-bottom:12px;background:linear-gradient(135deg,#08224D 0%,#04122E 100%);border-radius:16px;border:2px solid #1683FF;"><div style="font-size:1.7rem;font-weight:800;color:#60A5FA;line-height:1;">${total}</div><div style="color:#94A8C7;font-size:0.8rem;margin-top:5px;">Total Accounts</div></div>${SERVICES.filter(s => !s.isGroup).map(s => `<div class="account-card clickable" onclick="openService('${esc(s.id)}')"><div class="logo-box" style="width:44px;height:44px;border-radius:12px;background:#fff;border:1px solid #60A5FA;display:flex;align-items:center;justify-content:center;font-size:22px;flex-shrink:0;overflow:hidden;">${renderLogoHtml(s.logoType, s.logoData, s.icon)}</div><div class="acc-info" style="margin-left:10px;"><div class="acc-title">${esc(s.name)}</div><div class="acc-sub cnt">${plural(s.accountCount, 'Account')}</div></div><button class="open-btn">Open →</button></div>`).join('')}`;
   } catch (e) { toast('Failed: ' + e.message, 'error'); }
 }
@@ -3914,7 +3926,7 @@ function doLogout() {
     </div>`);
 }
 async function confirmLogout() {
-  window.__loggingOut = true;
+  window.__loggingOut = true; try { logActivity('logout', ''); } catch (e) {}
   const btn = document.getElementById('logoutConfirmBtn');
   if (btn) { btn.disabled = true; btn.innerHTML = '<span class="loading"></span> Logging out...'; }
   try {
@@ -4016,149 +4028,62 @@ async function runKeyGate(state) {
   const bail = async (m) => { toast(m, 'error'); try { await signOut(auth); } catch (e) {} return false; };
   try {
     if (state === 'missing') {
-      const code = prompt('Your encryption key was not found. Paste your recovery code to restore it:');
-      if (!code) return await bail('Recovery code needed');
-      await restoreKeyFromCode(code); toast('Key restored', 'success'); return true;
+      const code = prompt(L('Your encryption key was not found. Paste your recovery code to restore it:', 'আপনার এনক্রিপশন key পাওয়া যায়নি। ফিরিয়ে আনতে রিকভারি কোড পেস্ট করুন:'));
+      if (!code) return await bail(L('Recovery code needed', 'রিকভারি কোড দরকার'));
+      await restoreKeyFromCode(code); toast(L('Key restored', 'key ফেরত এসেছে'), 'success'); return true;
     }
-    const s = prompt('Your data still uses the old built-in key. Paste that old key once (the old secret text from your previous index.html). It is only used now to move your data to your private key and is never saved.');
-    if (!s) return await bail('Cancelled. Nothing was changed');
+    const s = prompt(L('Your data still uses the old built-in key. Paste that old key once (the old secret text from your previous index.html). It is only used now to move your data to your private key and is never saved.', 'আপনার ডেটা এখনো পুরনো বিল্ট-ইন key-তে আছে। পুরনো key-টা (আগের index.html-এর গোপন লেখা) একবার পেস্ট করুন। এটা শুধু এখন ডেটা নতুন key-তে নেওয়ার জন্য লাগবে, কোথাও সেভ হবে না।'));
+    if (!s) return await bail(L('Cancelled. Nothing was changed', 'বাতিল। কিছু বদলায়নি'));
     _legacySecret = s.trim(); _legacyKey = null;
     const snap = await getDocs(query(collection(db, 'accounts'), where('ownerId', '==', CURRENT_USER_UID)));
     let probe = null;
     snap.forEach(d => { const x = d.data(); if (!probe && x.kv !== 2) { for (const k of Object.keys(x)) { const v = x[k]; if (!SKIP_ENC.includes(k) && v && v.iv && v.data) { probe = v; break; } } } });
-    if (probe) { try { await aesDecStrict(await getLegacyKey(), probe); } catch (e) { _legacySecret = ''; _legacyKey = null; return await bail('That old key does not match. Nothing was changed'); } }
+    if (probe) { try { await aesDecStrict(await getLegacyKey(), probe); } catch (e) { _legacySecret = ''; _legacyKey = null; return await bail(L('That old key does not match. Nothing was changed', 'ওই পুরনো key মেলেনি। কিছু বদলায়নি')); } }
     await createUserKey();
     const code = await getRecoveryCode();
-    prompt('Save this recovery code somewhere safe (copy it now). It restores your key if it is ever deleted:', code);
+    prompt(L('Save this recovery code somewhere safe (copy it now). It restores your key if it is ever deleted:', 'এই রিকভারি কোড নিরাপদ জায়গায় রাখুন (এখনই কপি করুন)। key মুছে গেলে এটা দিয়ে ফেরানো যাবে:'), code);
     const r = await migrateAllLegacy();
     _legacySecret = ''; _legacyKey = null;
-    toast(r.failed ? ('Moved ' + (r.total - r.failed) + ' accounts, ' + r.failed + ' could not be moved') : 'Your data now uses your private key', r.failed ? 'warning' : 'success');
+    toast(r.failed ? L('Moved ' + (r.total - r.failed) + ' accounts, ' + r.failed + ' could not be moved', (r.total - r.failed) + 'টি অ্যাকাউন্ট সরানো হয়েছে, ' + r.failed + 'টি সরানো যায়নি') : L('Your data now uses your private key', 'আপনার ডেটা এখন আপনার নিজস্ব key ব্যবহার করছে'), r.failed ? 'warning' : 'success');
     return true;
-  } catch (e) { console.error(e); return await bail('Key setup failed: ' + (e.message || e)); }
+  } catch (e) { console.error(e); return await bail(L('Key setup failed: ', 'key সেটআপ ব্যর্থ: ') + (e.message || e)); }
 }
 
-// ═════ AUTO-LOCK ═════
-let LOCKED = false, _lastAct = Date.now();
-function checkLock() { if (!SETTINGS.autoLock || !CURRENT_USER || LOCKED) return; if (Date.now() - _lastAct >= Math.max(1, Number(SETTINGS.autoLockMin) || 5) * 60000) showLock(); }
-function startAutoLock() {
-  if (window.__lockInit) return; window.__lockInit = true; _lastAct = Date.now();
-  ['click', 'keydown', 'touchstart', 'scroll', 'mousemove'].forEach(ev => document.addEventListener(ev, () => { if (!LOCKED) _lastAct = Date.now(); }, { passive: true }));
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) checkLock(); });
-  setInterval(checkLock, 10000);
-}
-function showLock() {
-  if (LOCKED) return; LOCKED = true;
-  if (isModalOpen) closeModal();
-  const o = document.createElement('div'); o.id = 'lockScreen';
-  o.style.cssText = 'position:fixed;inset:0;z-index:99999;background:#0f172a;display:flex;align-items:center;justify-content:center;padding:20px;';
-  o.innerHTML = '<div style="width:100%;max-width:340px;text-align:center;color:#fff;font-family:inherit"><div style="font-size:42px">🔒</div><h2 style="margin:8px 0 4px">Locked</h2><p style="opacity:.7;font-size:14px;margin:0 0 16px">Enter your login password to continue</p><input id="lockPw" type="password" placeholder="Password" autocomplete="current-password" style="width:100%;padding:13px;border-radius:12px;border:1px solid #334155;background:#1e293b;color:#fff;font-size:16px;box-sizing:border-box"><div id="lockErr" style="color:#f87171;font-size:13px;min-height:18px;margin:8px 0"></div><button id="lockBtn" style="width:100%;padding:13px;border:0;border-radius:12px;background:#6366f1;color:#fff;font-size:16px;font-weight:600">Unlock</button><button id="lockOut" style="margin-top:12px;background:none;border:0;color:#94a3b8;font-size:14px">Logout</button></div>';
-  document.body.appendChild(o);
-  fpLockHook(o);
-  const go = async () => {
-    const pw = document.getElementById('lockPw').value; if (!pw) return;
-    const b = document.getElementById('lockBtn'); b.disabled = true;
-    try { await reauthenticateWithCredential(auth.currentUser, EmailAuthProvider.credential(CURRENT_USER.email, pw)); o.remove(); LOCKED = false; _lastAct = Date.now(); }
-    catch (e) { document.getElementById('lockErr').textContent = String(e.code || '').includes('too-many') ? 'Too many tries. Wait a bit' : 'Wrong password'; b.disabled = false; }
-  };
-  document.getElementById('lockBtn').onclick = go;
-  document.getElementById('lockPw').addEventListener('keydown', e => { if (e.key === 'Enter') go(); });
-  document.getElementById('lockOut').onclick = () => { o.remove(); LOCKED = false; doLogout(); };
-}
-
-// ═════ SETTINGS ═════
-function swRow(label, key, extra) {
-  return '<label style="display:flex;align-items:center;justify-content:space-between;padding:12px 0;border-bottom:1px solid rgba(128,128,128,.2)"><span>' + label + (extra || '') + '</span><input type="checkbox" ' + (SETTINGS[key] ? 'checked' : '') + ' onchange="setOpt(\'' + key + '\', this.checked)" style="width:22px;height:22px"></label>';
-}
-function btnRow(label, fn) { return '<button onclick="' + fn + '" style="display:block;width:100%;text-align:left;padding:13px 0;border:0;border-bottom:1px solid rgba(128,128,128,.2);background:none;color:inherit;font-size:15px">' + label + ' ›</button>'; }
-function openSettings() {
-  const sel = '<select onchange="setOpt(\'autoLockMin\', Number(this.value))" style="margin-left:8px">' + [1, 5, 15].map(m => '<option value="' + m + '"' + (Number(SETTINGS.autoLockMin) === m ? ' selected' : '') + '>' + m + ' min</option>').join('') + '</select>';
-  const rsel = '<select onchange="setOpt(\'reminderDays\', Number(this.value))" style="margin-left:8px">' + [30, 60, 90, 180].map(m => '<option value="' + m + '"' + (Number(SETTINGS.reminderDays) === m ? ' selected' : '') + '>' + m + ' days</option>').join('') + '</select>';
-  const fpOn = fpEnabled();
-  const fpRow = '<label style="display:flex;align-items:center;justify-content:space-between;padding:12px 0;border-bottom:1px solid rgba(128,128,128,.2)"><span>Fingerprint login (this device)</span><input type="checkbox" ' + (fpOn ? 'checked' : '') + ' onchange="toggleFpLogin(this)" style="width:22px;height:22px"></label>';
-  const lang = '<div style="display:flex;align-items:center;justify-content:space-between;padding:12px 0;border-bottom:1px solid rgba(128,128,128,.2)"><span>Language</span><span><button onclick="setLang(\'en\')" style="padding:6px 12px;border-radius:8px 0 0 8px;border:1px solid #6366f1;' + (SETTINGS.lang !== 'bn' ? 'background:#6366f1;color:#fff' : 'background:none;color:inherit') + '">EN</button><button onclick="setLang(\'bn\')" style="padding:6px 12px;border-radius:0 8px 8px 0;border:1px solid #6366f1;' + (SETTINGS.lang === 'bn' ? 'background:#6366f1;color:#fff' : 'background:none;color:inherit') + '">বাং</button></span></div>';
-  const inst = (_installEvt || !isStandalone()) ? btnRow('📲 Install app', 'doInstallApp()') : '';
-  openModal('<div style="padding:18px;max-height:80vh;overflow:auto"><h3 style="margin:0 0 6px">⚙ Settings</h3>' +
-    '<div style="font-size:12px;opacity:.6;margin:8px 0 0">SECURITY</div>' + swRow('Auto-lock', 'autoLock', sel) + fpRow + swRow('Fingerprint to view password', 'fpView') + swRow('Auto-hide password (10 s)', 'autoHide') + swRow('Clipboard auto-clear (30 s)', 'clipClear') + swRow('Password reminder', 'reminder', rsel) + swRow('Activity log', 'activityLog') +
-    '<div style="font-size:12px;opacity:.6;margin:14px 0 0">INSIGHTS</div>' + btnRow('🛡 Security check and breach check', 'openSecurity()') + btnRow('📜 Activity log', 'openActivity()') +
-    '<div style="font-size:12px;opacity:.6;margin:14px 0 0">DATA</div>' + btnRow('🗑 Trash', 'openTrash()') + btnRow('⬇ Export encrypted backup', 'doExportBackup()') + btnRow('⬆ Import backup', 'doImportBackup()') + btnRow('🔑 Show recovery code', 'doShowRecovery()') +
-    '<div style="font-size:12px;opacity:.6;margin:14px 0 0">APP</div>' + lang + inst +
-    '<button onclick="closeModal()" style="margin-top:16px;width:100%;padding:12px;border-radius:12px;border:1px solid rgba(128,128,128,.4);background:none;color:inherit">Close</button></div>');
-}
-function setOpt(k, v) { saveSettings({ [k]: v }); _lastAct = Date.now(); }
-async function doExportBackup() {
-  const p1 = prompt('Choose a backup password (min 8 characters). It is not saved anywhere. If you forget it, the file cannot be opened.');
-  if (!p1) return; if (p1.length < 8) return toast('Use at least 8 characters', 'error');
-  if (prompt('Type the backup password again') !== p1) return toast('Passwords do not match', 'error');
-  try { const r = await exportBackupFile(p1); toast('Backup saved: ' + r.services + ' services, ' + r.accounts + ' accounts', 'success'); } catch (e) { toast('Backup failed: ' + (e.message || e), 'error'); }
-}
-function doImportBackup() {
-  const inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.amb,application/octet-stream,.json';
-  inp.onchange = async () => {
-    const f = inp.files[0]; if (!f) return;
-    try {
-      const pw = prompt('Backup password'); if (!pw) return;
-      const bk = await decryptBackup(JSON.parse(await f.text()), pw);
-      if (!confirm('Found ' + bk.services.length + ' services and ' + bk.accounts.length + ' accounts. Import? Duplicates are skipped.')) return;
-      await importBackupObject(bk); invalidateServices(); invalidateAccounts(); toast('Import finished', 'success'); renderHome();
-    } catch (e) { toast(e.message || 'Import failed', 'error'); }
-  };
-  inp.click();
-}
-async function doShowRecovery() { try { prompt('Recovery code. Keep it somewhere safe:', await getRecoveryCode()); } catch (e) { toast('Key not available', 'error'); } }
-
-// ═════ TRASH PAGE ═════
-async function openTrash() {
-  if (isModalOpen) closeModal();
-  openModal('<div style="padding:18px"><h3 style="margin:0 0 8px">🗑 Trash</h3><div id="trashBody" style="min-height:60px">Loading...</div><button onclick="closeModal()" style="margin-top:14px;width:100%;padding:12px;border-radius:12px;border:1px solid rgba(128,128,128,.4);background:none;color:inherit">Close</button></div>');
-  await drawTrash();
-}
-async function drawTrash() {
-  const el = document.getElementById('trashBody'); if (!el) return;
-  try {
-    const t = await fsGetTrash();
-    if (!t.services.length && !t.accounts.length) { el.innerHTML = '<p style="opacity:.7">Trash is empty. Deleted items stay here for 30 days.</p>'; return; }
-    const row = (title, sub, left, kind, id) => '<div style="padding:10px 0;border-bottom:1px solid rgba(128,128,128,.2)"><div style="font-weight:600">' + esc(title) + '</div><div style="font-size:12px;opacity:.7">' + esc(sub) + ' · ' + left + ' days left</div><div style="margin-top:6px"><button onclick="trashAct(\'restore\',\'' + kind + '\',\'' + id + '\')" style="padding:6px 12px;border-radius:8px;border:0;background:#22c55e;color:#fff">Restore</button> <button onclick="trashAct(\'purge\',\'' + kind + '\',\'' + id + '\')" style="padding:6px 12px;border-radius:8px;border:0;background:#ef4444;color:#fff">Delete forever</button></div></div>';
-    el.innerHTML = t.services.map(s => row(s.name, (s.isGroup ? 'Group' : 'Service') + (s.accCount ? ', ' + s.accCount + ' accounts' : '') + (s.kids ? ', ' + s.kids + ' services' : ''), trashDaysLeft(s.deletedAt), 'service', s.id)).join('') +
-      t.accounts.map(a => row(a.label, 'Account in ' + (a.serviceName || 'a service'), trashDaysLeft(a.deletedAt), 'account', a.id)).join('');
-  } catch (e) { el.textContent = 'Could not load Trash'; }
-}
-async function trashAct(act, kind, id) {
-  try {
-    if (act === 'purge' && !confirm('Delete forever? This cannot be undone.')) return;
-    if (kind === 'service') await (act === 'restore' ? restoreService(id) : purgeService(id));
-    else await (act === 'restore' ? restoreAccount(id) : purgeAccount(id));
-    invalidateServices(); invalidateAccounts(); await drawTrash(); if (act === 'restore') renderHome();
-  } catch (e) { toast('Action failed: ' + (e.message || e), 'error'); }
-}
-
-function __afterReadyBase() {
-  const box = document.querySelector('.app-header-actions');
-  if (box && !document.getElementById('settingsBtn')) {
-    const b = document.createElement('button'); b.id = 'settingsBtn'; b.className = 'header-circle-btn'; b.title = 'Settings'; b.onclick = openSettings;
-    b.style.cssText = 'color:#A5B4FC;background:rgba(99,102,241,0.2);border-color:rgba(165,180,252,0.8)';
-    b.innerHTML = '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>';
-    box.insertBefore(b, box.lastElementChild);
-  }
-  startAutoLock();
-  purgeExpiredTrash().catch(() => {});
-}
-Object.assign(window, { openSettings, setOpt, doExportBackup, doImportBackup, doShowRecovery, openTrash, trashAct });
+// ═════ ICONS + HELPERS ═════
+const IC = {"lock": "<rect x=\"4\" y=\"11\" width=\"16\" height=\"10\" rx=\"2\"/><path d=\"M8 11V7a4 4 0 0 1 8 0v4\"/>", "unlock": "<rect x=\"4\" y=\"11\" width=\"16\" height=\"10\" rx=\"2\"/><path d=\"M8 11V7a4 4 0 0 1 7.5-2\"/>", "shield": "<path d=\"M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z\"/><path d=\"M8.5 12l2.5 2.5 4.5-5\"/>", "clock": "<circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M12 7v5l3 2\"/>", "bell": "<path d=\"M6 9a6 6 0 0 1 12 0c0 6 2 7 2 7H4s2-1 2-7\"/><path d=\"M10 20a2 2 0 0 0 4 0\"/>", "fingerprint": "<path d=\"M12 10a2 2 0 0 0-2 2c0 1.02-.1 2.51-.26 4\"/><path d=\"M14 13.12c0 2.38 0 6.38-1 8.88\"/><path d=\"M17.29 21.02c.12-.6.43-2.3.5-3.02\"/><path d=\"M2 12a10 10 0 0 1 18-6\"/><path d=\"M2 16h.01\"/><path d=\"M21.8 16c.2-2 .131-5.354 0-6\"/><path d=\"M5 19.5C5.5 18 6 15 6 12a6 6 0 0 1 .34-2\"/><path d=\"M8.65 22c.21-.66.45-1.32.57-2\"/><path d=\"M9 6.8a6 6 0 0 1 9 5.2v2\"/>", "fprefresh": "<path d=\"M12 10a2 2 0 0 0-2 2c0 1.02-.1 2.51-.26 4\"/><path d=\"M14 13.12c0 2.38 0 6.38-1 8.88\"/><path d=\"M5 19.5C5.5 18 6 15 6 12a6 6 0 0 1 .34-2\"/><path d=\"M9 6.8a6 6 0 0 1 9 5.2v2\"/><path d=\"M2 12a10 10 0 0 1 14-9\"/><path d=\"M16 1v3h3\"/>", "eye": "<path d=\"M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z\"/><circle cx=\"12\" cy=\"12\" r=\"3\"/>", "eyeoff": "<path d=\"M3 3l18 18\"/><path d=\"M10.6 6.1A9.9 9.9 0 0 1 12 5c6 0 10 7 10 7a17 17 0 0 1-3.2 4\"/><path d=\"M6.6 6.7C3.9 8.4 2 12 2 12s4 7 10 7c1.6 0 3-.4 4.3-1\"/><path d=\"M9.9 9.9a3 3 0 0 0 4.2 4.2\"/>", "clipboard": "<rect x=\"6\" y=\"4\" width=\"12\" height=\"17\" rx=\"2\"/><path d=\"M9 4h6v3H9z\"/><path d=\"M9 12h6M9 16h4\"/>", "activity": "<path d=\"M3 12h4l3-8 4 16 3-8h4\"/>", "trash": "<path d=\"M4 7h16\"/><path d=\"M9 7V4h6v3\"/><path d=\"M6 7l1 13h10l1-13\"/><path d=\"M10 11v6M14 11v6\"/>", "download": "<path d=\"M12 4v11\"/><path d=\"M7 11l5 5 5-5\"/><path d=\"M5 20h14\"/>", "upload": "<path d=\"M12 16V5\"/><path d=\"M7 9l5-5 5 5\"/><path d=\"M5 20h14\"/>", "globe": "<circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M3 12h18\"/><path d=\"M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18\"/>", "install": "<rect x=\"7\" y=\"2\" width=\"10\" height=\"20\" rx=\"2\"/><path d=\"M12 7v7M9 11l3 3 3-3\"/>", "key": "<circle cx=\"8\" cy=\"15\" r=\"4\"/><path d=\"M11 12l9-9M16 7l3 3\"/>", "logout": "<path d=\"M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4\"/><path d=\"M16 17l5-5-5-5M21 12H9\"/>", "login": "<path d=\"M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4\"/><path d=\"M10 17l5-5-5-5M15 12H3\"/>", "back": "<path d=\"M15 5l-7 7 7 7\"/>", "chev": "<path d=\"M9 5l7 7-7 7\"/>", "check": "<path d=\"M5 12l5 5L20 7\"/>", "warn": "<path d=\"M12 3l10 18H2z\"/><path d=\"M12 10v5M12 18h.01\"/>", "user": "<circle cx=\"12\" cy=\"8\" r=\"4\"/><path d=\"M4 21c0-4 4-6 8-6s8 2 8 6\"/>", "bars": "<path d=\"M5 20V12M12 20V5M19 20v-9\"/>", "database": "<ellipse cx=\"12\" cy=\"5\" rx=\"8\" ry=\"3\"/><path d=\"M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5\"/><path d=\"M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3\"/>", "cloud": "<path d=\"M7 18a5 5 0 1 1 1-9.9A6 6 0 0 1 20 11a4 4 0 0 1-1 7H7z\"/>", "grid": "<rect x=\"4\" y=\"4\" width=\"7\" height=\"7\" rx=\"1.5\"/><rect x=\"13\" y=\"4\" width=\"7\" height=\"7\" rx=\"1.5\"/><rect x=\"4\" y=\"13\" width=\"7\" height=\"7\" rx=\"1.5\"/><rect x=\"13\" y=\"13\" width=\"7\" height=\"7\" rx=\"1.5\"/>", "gear": "<circle cx=\"12\" cy=\"12\" r=\"3\"/><path d=\"M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z\"/>", "camera": "<path d=\"M4 8h3l2-3h6l2 3h3v11H4z\"/><circle cx=\"12\" cy=\"13\" r=\"3.5\"/>", "image": "<rect x=\"3\" y=\"4\" width=\"18\" height=\"16\" rx=\"2\"/><circle cx=\"9\" cy=\"10\" r=\"2\"/><path d=\"M21 16l-5-5-8 9\"/>", "pencil": "<path d=\"M12 20h9\"/><path d=\"M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z\"/>", "inbox": "<path d=\"M3 13l3-8h12l3 8v6H3z\"/><path d=\"M3 13h5l1 3h6l1-3h5\"/>", "search": "<circle cx=\"11\" cy=\"11\" r=\"7\"/><path d=\"M20 20l-4-4\"/>", "xcircle": "<circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M9 9l6 6M15 9l-6 6\"/>", "copy": "<rect x=\"9\" y=\"9\" width=\"12\" height=\"12\" rx=\"2\"/><path d=\"M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1\"/>", "plus": "<path d=\"M12 5v14M5 12h14\"/>", "undo": "<path d=\"M9 14L4 9l5-5\"/><path d=\"M4 9h10a6 6 0 0 1 0 12h-3\"/>", "mail": "<rect x=\"3\" y=\"5\" width=\"18\" height=\"14\" rx=\"2\"/><path d=\"M3 7l9 6 9-6\"/>", "x": "<path d=\"M6 6l12 12M18 6L6 18\"/>"};
+function ico(n, sz) { sz = sz || 20; return '<svg class="ic" viewBox="0 0 24 24" width="' + sz + '" height="' + sz + '" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' + (IC[n] || '') + '</svg>'; }
+function L(en, bn) { return SETTINGS.lang === 'bn' ? bn : en; }
+function bnd(x) { return String(x).replace(/\d/g, d => '০১২৩৪৫৬৭৮৯'[d]); }
+function bnNum(n) { return SETTINGS.lang === 'bn' ? bnd(n) : String(n); }
 
 // ═════ LANGUAGE (EN | বাং) ═════
-const BN = {"Account Manager": "অ্যাকাউন্ট ম্যানেজার", "Keep Your Accounts Safe & Organized": "আপনার অ্যাকাউন্ট নিরাপদ ও গোছানো রাখুন", "Welcome Back": "স্বাগতম", "Login to your account": "আপনার অ্যাকাউন্টে লগইন করুন", "Login": "লগইন", "Register": "রেজিস্টার", "Create Account": "অ্যাকাউন্ট খুলুন", "Sign up to get started": "শুরু করতে সাইন আপ করুন", "Already have an account?": "আগেই অ্যাকাউন্ট আছে?", "Email": "ইমেইল", "Email Address": "ইমেইল ঠিকানা", "Password": "পাসওয়ার্ড", "Confirm Password": "পাসওয়ার্ড নিশ্চিত করুন", "New Password": "নতুন পাসওয়ার্ড", "Confirm New Password": "নতুন পাসওয়ার্ড নিশ্চিত করুন", "Enter password": "পাসওয়ার্ড দিন", "Enter your email": "আপনার ইমেইল দিন", "Enter your email address": "আপনার ইমেইল ঠিকানা দিন", "Forgot Password": "পাসওয়ার্ড ভুলে গেছেন", "Forgot Password?": "পাসওয়ার্ড ভুলে গেছেন?", "Send Reset Link": "রিসেট লিংক পাঠান", "Reset password": "পাসওয়ার্ড রিসেট", "Reset your account password": "আপনার অ্যাকাউন্টের পাসওয়ার্ড রিসেট করুন", "Verify Your Email": "ইমেইল যাচাই করুন", "Verify": "যাচাই করুন", "Verified ✓": "যাচাই হয়েছে ✓", "Waiting for verification...": "যাচাইয়ের অপেক্ষায়...", "Didn't receive the code?": "কোড পাননি?", "Back": "পেছনে", "Cancel": "বাতিল", "Close": "বন্ধ", "Confirm": "নিশ্চিত", "Continue": "চালিয়ে যান", "Save": "সেভ", "Add": "যোগ", "Add New": "নতুন যোগ", "Edit": "এডিট", "Delete": "মুছুন", "Details": "বিস্তারিত", "View details": "বিস্তারিত দেখুন", "View All": "সব দেখুন", "View all": "সব দেখুন", "Search": "খুঁজুন", "Search...": "খুঁজুন...", "Global Search": "সব জায়গায় খুঁজুন", "Services": "সার্ভিস", "Service": "সার্ভিস", "Service Name": "সার্ভিসের নাম", "Add Service": "সার্ভিস যোগ", "Add New Service": "নতুন সার্ভিস যোগ", "Edit Service": "সার্ভিস এডিট", "Edit Account": "অ্যাকাউন্ট এডিট", "Manage Services": "সার্ভিস ম্যানেজ", "Group Service": "গ্রুপ সার্ভিস", "Total Accounts": "মোট অ্যাকাউন্ট", "All Accounts": "সব অ্যাকাউন্ট", "No accounts yet.": "এখনো কোনো অ্যাকাউন্ট নেই।", "No services yet": "এখনো কোনো সার্ভিস নেই", "No services yet.": "এখনো কোনো সার্ভিস নেই।", "No data": "কোনো তথ্য নেই", "No results": "কোনো ফল নেই", "Loading...": "লোড হচ্ছে...", "Phone": "ফোন", "Username": "ইউজারনেম", "Notes": "নোট", "Live OTP": "লাইভ OTP", "Copied!": "কপি হয়েছে!", "Copied! 📋": "কপি হয়েছে! 📋", "Copy failed": "কপি করা যায়নি", "Account added ✅": "অ্যাকাউন্ট যোগ হয়েছে ✅", "Account updated ✅": "অ্যাকাউন্ট আপডেট হয়েছে ✅", "Service updated ✅": "সার্ভিস আপডেট হয়েছে ✅", "Moved to Trash": "ট্র্যাশে সরানো হয়েছে", "Logout": "লগআউট", "Log Out": "লগআউট", "Logged out": "লগআউট হয়েছে", "Login History": "লগইন ইতিহাস", "Change Password": "পাসওয়ার্ড বদলান", "Active Sessions": "সক্রিয় সেশন", "Devices and sessions": "ডিভাইস ও সেশন", "Logout this device": "এই ডিভাইস লগআউট", "Manage logged-in devices": "লগইন করা ডিভাইস ম্যানেজ", "This device was logged out": "এই ডিভাইস লগআউট হয়েছে", "Session ended. Please login again": "সেশন শেষ। আবার লগইন করুন", "Session expired": "সেশনের মেয়াদ শেষ", "✅ Login successful": "✅ লগইন সফল", "✅ Registration successful": "✅ রেজিস্ট্রেশন সফল", "✅ Password changed": "✅ পাসওয়ার্ড বদলেছে", "✅ That device was logged out": "✅ সেই ডিভাইস লগআউট হয়েছে", "Passwords do not match": "পাসওয়ার্ড মিলছে না", "Password must be at least 6 characters": "পাসওয়ার্ড কমপক্ষে ৬ অক্ষরের হতে হবে", "Min 6 characters": "কমপক্ষে ৬ অক্ষর", "Network error": "নেটওয়ার্ক ত্রুটি", "Error": "ত্রুটি", "Error loading": "লোড করতে সমস্যা", "Failed to load": "লোড হয়নি", "Success": "সফল", "Name required": "নাম দিন", "Service name required": "সার্ভিসের নাম দিন", "Enter service name": "সার্ভিসের নাম দিন", "Field already exists": "ফিল্ড আগেই আছে", "Keep at least one field": "কমপক্ষে একটি ফিল্ড রাখুন", "Fill in at least one field": "কমপক্ষে একটি ফিল্ড পূরণ করুন", "Enter a field name": "ফিল্ডের নাম দিন", "URL must start with https://": "URL https:// দিয়ে শুরু হতে হবে", "Image must be under 5 MB": "ছবি ৫ MB-এর কম হতে হবে", "Choose an image file": "একটি ছবি বেছে নিন", "Duplicate": "ডুপ্লিকেট", "Duplicate Check": "ডুপ্লিকেট যাচাই", "Check Duplicates": "ডুপ্লিকেট যাচাই", "Account Fields": "অ্যাকাউন্টের ফিল্ড", "Are you sure?": "আপনি নিশ্চিত?", "This account will be moved to Trash. You can restore it within 30 days.": "এই অ্যাকাউন্ট ট্র্যাশে যাবে। ৩০ দিনের মধ্যে ফেরানো যাবে।", "Locked": "লক করা", "Unlock": "আনলক", "Enter your login password to continue": "চালিয়ে যেতে লগইন পাসওয়ার্ড দিন", "Settings": "সেটিংস", "⚙ Settings": "⚙ সেটিংস", "SECURITY": "নিরাপত্তা", "INSIGHTS": "পর্যালোচনা", "DATA": "ডেটা", "APP": "অ্যাপ", "Auto-lock": "অটো-লক", "Fingerprint login (this device)": "ফিঙ্গারপ্রিন্ট লগইন (এই ডিভাইস)", "Fingerprint to view password": "পাসওয়ার্ড দেখতে ফিঙ্গারপ্রিন্ট", "Auto-hide password (10 s)": "পাসওয়ার্ড ১০ সেকেন্ড পর ঢাকবে", "Clipboard auto-clear (30 s)": "ক্লিপবোর্ড ৩০ সেকেন্ড পর মুছবে", "Password reminder": "পাসওয়ার্ড বদলানোর রিমাইন্ডার", "Activity log": "অ্যাক্টিভিটি লগ", "Language": "ভাষা", "🛡 Security check and breach check": "🛡 নিরাপত্তা ও ফাঁস পরীক্ষা", "📜 Activity log": "📜 অ্যাক্টিভিটি লগ", "🗑 Trash": "🗑 ট্র্যাশ", "🗑 Trash ›": "🗑 ট্র্যাশ ›", "⬇ Export encrypted backup": "⬇ এনক্রিপ্টেড ব্যাকআপ নিন", "⬆ Import backup": "⬆ ব্যাকআপ ফেরান", "🔑 Show recovery code": "🔑 রিকভারি কোড দেখুন", "📲 Install app": "📲 অ্যাপ ইনস্টল", "Trash": "ট্র্যাশ", "Restore": "ফেরান", "Delete forever": "চিরতরে মুছুন", "Trash is empty. Deleted items stay here for 30 days.": "ট্র্যাশ খালি। মোছা জিনিস এখানে ৩০ দিন থাকে।", "Security check": "নিরাপত্তা পরীক্ষা", "Weak passwords": "দুর্বল পাসওয়ার্ড", "Reused passwords": "একই পাসওয়ার্ড একাধিক জায়গায়", "Old passwords": "পুরনো পাসওয়ার্ড", "No 2FA key saved": "2FA key নেই", "Run breach check": "ফাঁস পরীক্ষা চালান", "Scan QR": "QR স্ক্যান", "From image": "ছবি থেকে", "Cancel scan": "স্ক্যান বন্ধ", "Use fingerprint": "ফিঙ্গারপ্রিন্ট দিন", "Nothing here": "কিছু নেই", "Wrong password": "ভুল পাসওয়ার্ড", "Activity": "অ্যাক্টিভিটি"};
+const BN = {"Account Manager": "অ্যাকাউন্ট ম্যানেজার", "Keep Your Accounts Safe & Organized": "আপনার অ্যাকাউন্ট নিরাপদ ও গোছানো রাখুন", "Welcome Back": "স্বাগতম", "Login to your account": "আপনার অ্যাকাউন্টে লগইন করুন", "Login": "লগইন", "Register": "রেজিস্টার", "Create Account": "অ্যাকাউন্ট খুলুন", "Sign up to get started": "শুরু করতে সাইন আপ করুন", "Already have an account?": "আগেই অ্যাকাউন্ট আছে?", "Email": "ইমেইল", "Email Address": "ইমেইল ঠিকানা", "Password": "পাসওয়ার্ড", "Confirm Password": "পাসওয়ার্ড নিশ্চিত করুন", "New Password": "নতুন পাসওয়ার্ড", "Confirm New Password": "নতুন পাসওয়ার্ড নিশ্চিত করুন", "Enter password": "পাসওয়ার্ড দিন", "Enter your email": "আপনার ইমেইল দিন", "Enter your email address": "আপনার ইমেইল ঠিকানা দিন", "Forgot Password": "পাসওয়ার্ড ভুলে গেছেন", "Forgot Password?": "পাসওয়ার্ড ভুলে গেছেন?", "Send Reset Link": "রিসেট লিংক পাঠান", "Reset password": "পাসওয়ার্ড রিসেট", "Reset your account password": "আপনার অ্যাকাউন্টের পাসওয়ার্ড রিসেট করুন", "Verify Your Email": "ইমেইল যাচাই করুন", "Verify": "যাচাই করুন", "Verified ✓": "যাচাই হয়েছে ✓", "Waiting for verification...": "যাচাইয়ের অপেক্ষায়...", "Didn't receive the code?": "কোড পাননি?", "Back": "পেছনে", "Cancel": "বাতিল", "Close": "বন্ধ", "Confirm": "নিশ্চিত", "Continue": "চালিয়ে যান", "Save": "সেভ", "Add": "যোগ", "Add New": "নতুন যোগ", "Edit": "এডিট", "Delete": "মুছুন", "Details": "বিস্তারিত", "View details": "বিস্তারিত দেখুন", "View All": "সব দেখুন", "View all": "সব দেখুন", "Search": "খুঁজুন", "Search...": "খুঁজুন...", "Global Search": "সব জায়গায় খুঁজুন", "Services": "সার্ভিস", "Service": "সার্ভিস", "Service Name": "সার্ভিসের নাম", "Add Service": "সার্ভিস যোগ", "Add New Service": "নতুন সার্ভিস যোগ", "Edit Service": "সার্ভিস এডিট", "Edit Account": "অ্যাকাউন্ট এডিট", "Manage Services": "সার্ভিস ম্যানেজ", "Group Service": "গ্রুপ সার্ভিস", "Total Accounts": "মোট অ্যাকাউন্ট", "All Accounts": "সব অ্যাকাউন্ট", "No accounts yet.": "এখনো কোনো অ্যাকাউন্ট নেই।", "No services yet": "এখনো কোনো সার্ভিস নেই", "No services yet.": "এখনো কোনো সার্ভিস নেই।", "No data": "কোনো তথ্য নেই", "No results": "কোনো ফল নেই", "Loading...": "লোড হচ্ছে...", "Phone": "ফোন", "Username": "ইউজারনেম", "Notes": "নোট", "Live OTP": "লাইভ OTP", "Copied!": "কপি হয়েছে!", "Copied! 📋": "কপি হয়েছে! 📋", "Copy failed": "কপি করা যায়নি", "Account added": "অ্যাকাউন্ট যোগ হয়েছে", "Account updated": "অ্যাকাউন্ট আপডেট হয়েছে", "Service updated": "সার্ভিস আপডেট হয়েছে", "Moved to Trash": "ট্র্যাশে সরানো হয়েছে", "Logout": "লগআউট", "Log Out": "লগআউট", "Logged out": "লগআউট হয়েছে", "Login History": "লগইন ইতিহাস", "Change Password": "পাসওয়ার্ড বদলান", "Active Sessions": "সক্রিয় সেশন", "Devices and sessions": "ডিভাইস ও সেশন", "Logout this device": "এই ডিভাইস লগআউট", "Manage logged-in devices": "লগইন করা ডিভাইস ম্যানেজ", "This device was logged out": "এই ডিভাইস লগআউট হয়েছে", "Session ended. Please login again": "সেশন শেষ। আবার লগইন করুন", "Session expired": "সেশনের মেয়াদ শেষ", "✅ Login successful": "✅ লগইন সফল", "✅ Registration successful": "✅ রেজিস্ট্রেশন সফল", "✅ Password changed": "✅ পাসওয়ার্ড বদলেছে", "✅ That device was logged out": "✅ সেই ডিভাইস লগআউট হয়েছে", "Passwords do not match": "পাসওয়ার্ড মিলছে না", "Password must be at least 6 characters": "পাসওয়ার্ড কমপক্ষে ৬ অক্ষরের হতে হবে", "Min 6 characters": "কমপক্ষে ৬ অক্ষর", "Network error": "নেটওয়ার্ক ত্রুটি", "Error": "ত্রুটি", "Error loading": "লোড করতে সমস্যা", "Failed to load": "লোড হয়নি", "Success": "সফল", "Name required": "নাম দিন", "Service name required": "সার্ভিসের নাম দিন", "Enter service name": "সার্ভিসের নাম দিন", "Field already exists": "ফিল্ড আগেই আছে", "Keep at least one field": "কমপক্ষে একটি ফিল্ড রাখুন", "Fill in at least one field": "কমপক্ষে একটি ফিল্ড পূরণ করুন", "Enter a field name": "ফিল্ডের নাম দিন", "URL must start with https://": "URL https:// দিয়ে শুরু হতে হবে", "Image must be under 5 MB": "ছবি ৫ MB-এর কম হতে হবে", "Choose an image file": "একটি ছবি বেছে নিন", "Duplicate": "ডুপ্লিকেট", "Duplicate Check": "ডুপ্লিকেট যাচাই", "Check Duplicates": "ডুপ্লিকেট যাচাই", "Account Fields": "অ্যাকাউন্টের ফিল্ড", "Are you sure?": "আপনি নিশ্চিত?", "This account will be moved to Trash. You can restore it within 30 days.": "এই অ্যাকাউন্ট ট্র্যাশে যাবে। ৩০ দিনের মধ্যে ফেরানো যাবে।", "Locked": "লক করা", "Unlock": "আনলক", "Enter your login password to continue": "চালিয়ে যেতে লগইন পাসওয়ার্ড দিন", "Settings": "সেটিংস", "⚙ Settings": "⚙ সেটিংস", "SECURITY": "নিরাপত্তা", "INSIGHTS": "পর্যালোচনা", "DATA": "ডেটা", "APP": "অ্যাপ", "Auto-lock": "অটো-লক", "Fingerprint login (this device)": "ফিঙ্গারপ্রিন্ট লগইন (এই ডিভাইস)", "Fingerprint to view password": "পাসওয়ার্ড দেখতে ফিঙ্গারপ্রিন্ট", "Auto-hide password (10 s)": "পাসওয়ার্ড ১০ সেকেন্ড পর ঢাকবে", "Clipboard auto-clear (30 s)": "ক্লিপবোর্ড ৩০ সেকেন্ড পর মুছবে", "Password reminder": "পাসওয়ার্ড বদলানোর রিমাইন্ডার", "Activity log": "অ্যাক্টিভিটি লগ", "Language": "ভাষা", "🛡 Security check and breach check": "🛡 নিরাপত্তা ও ফাঁস পরীক্ষা", "📜 Activity log": "📜 অ্যাক্টিভিটি লগ", "🗑 Trash": "🗑 ট্র্যাশ", "🗑 Trash ›": "🗑 ট্র্যাশ ›", "⬇ Export encrypted backup": "⬇ এনক্রিপ্টেড ব্যাকআপ নিন", "⬆ Import backup": "⬆ ব্যাকআপ ফেরান", "🔑 Show recovery code": "🔑 রিকভারি কোড দেখুন", "📲 Install app": "📲 অ্যাপ ইনস্টল", "Trash": "ট্র্যাশ", "Restore": "ফেরান", "Delete forever": "চিরতরে মুছুন", "Trash is empty. Deleted items stay here for 30 days.": "ট্র্যাশ খালি। মোছা জিনিস এখানে ৩০ দিন থাকে।", "Security check": "নিরাপত্তা পরীক্ষা", "Weak passwords": "দুর্বল পাসওয়ার্ড", "Reused passwords": "একই পাসওয়ার্ড একাধিক জায়গায়", "Old passwords": "পুরনো পাসওয়ার্ড", "No 2FA key saved": "2FA key নেই", "Run breach check": "ফাঁস পরীক্ষা চালান", "Scan QR": "QR স্ক্যান", "From image": "ছবি থেকে", "Cancel scan": "স্ক্যান বন্ধ", "Use fingerprint": "ফিঙ্গারপ্রিন্ট দিন", "Nothing here": "কিছু নেই", "Wrong password": "ভুল পাসওয়ার্ড", "Activity": "অ্যাক্টিভিটি", "Warning": "সতর্কতা", "Notice": "নোটিশ", "Tap to show": "দেখতে ট্যাপ করুন", "Image loaded": "ছবি লোড হয়েছে", "Login successful": "লগইন সফল", "Registration successful": "রেজিস্ট্রেশন সফল", "Password changed": "পাসওয়ার্ড বদলেছে", "That device was logged out": "সেই ডিভাইস লগআউট হয়েছে", "Service added": "সার্ভিস যোগ হয়েছে", "Group Service added": "গ্রুপ সার্ভিস যোগ হয়েছে", "Reset link sent!": "রিসেট লিংক পাঠানো হয়েছে!", "A new email was sent to": "নতুন একটি ইমেইল পাঠানো হয়েছে", "Active": "সক্রিয়", "Add in group": "গ্রুপে যোগ করুন", "Add note": "নোট যোগ করুন", "All accounts": "সব অ্যাকাউন্ট", "Already in DB": "ডাটাবেসে আগেই আছে", "Back to": "ফিরে যান", "Change": "বদলান", "Check": "যাচাই", "Check your email and click the": "আপনার ইমেইল দেখুন এবং ক্লিক করুন", "Click": "ক্লিক করুন", "Confirm new password": "নতুন পাসওয়ার্ড নিশ্চিত করুন", "Confirm your password": "পাসওয়ার্ড নিশ্চিত করুন", "Could not load the encryption key. Check your internet and reload": "এনক্রিপশন key লোড করা যায়নি। ইন্টারনেট দেখে রিলোড করুন", "Could not load the image, try another one": "ছবি লোড করা যায়নি, অন্যটি চেষ্টা করুন", "Could not read the image": "ছবি পড়া যায়নি", "Could not send OTP": "OTP পাঠানো যায়নি", "Could not send the email": "ইমেইল পাঠানো যায়নি", "Create new service": "নতুন সার্ভিস তৈরি করুন", "Current": "বর্তমান", "Current Logo": "বর্তমান লোগো", "Custom Field (e.g. Key)": "কাস্টম ফিল্ড (যেমন Key)", "Default": "ডিফল্ট", "Edit / Delete": "এডিট / মুছুন", "Email, Username...": "ইমেইল, ইউজারনেম...", "Email:": "ইমেইল:", "Emails": "ইমেইল", "Enter a valid email": "সঠিক ইমেইল দিন", "Enter a valid name": "সঠিক নাম দিন", "Enter email and password": "ইমেইল ও পাসওয়ার্ড দিন", "Enter new password": "নতুন পাসওয়ার্ড দিন", "Every service in one place": "সব সার্ভিস এক জায়গায়", "Expired": "মেয়াদ শেষ", "Expires in": "মেয়াদ বাকি", "Failed": "ব্যর্থ", "Find": "খুঁজুন", "Find service": "সার্ভিস খুঁজুন", "Found": "পাওয়া গেছে", "GPS Address:": "GPS ঠিকানা:", "Group not found": "গ্রুপ পাওয়া যায়নি", "History": "ইতিহাস", "IP Address:": "IP ঠিকানা:", "IP:": "IP:", "ISP:": "ISP:", "Image URL": "ছবির URL", "Image is processing, please wait": "ছবি প্রসেস হচ্ছে, অপেক্ষা করুন", "Import finished": "ইম্পোর্ট শেষ", "In DB": "ডাটাবেসে আছে", "Invalid OTP": "ভুল OTP", "Invalid email format": "ইমেইলের ধরন ভুল", "Key not available": "key পাওয়া যায়নি", "Key restored": "Key ফেরানো হয়েছে", "Login Error": "লগইন ত্রুটি", "Login failed": "লগইন ব্যর্থ", "Login:": "লগইন:", "Logo": "লোগো", "Logout failed": "লগআউট ব্যর্থ", "Logout:": "লগআউট:", "Nearby:": "কাছাকাছি:", "New": "নতুন", "New account": "নতুন অ্যাকাউন্ট", "No account found with this email": "এই ইমেইলে কোনো অ্যাকাউন্ট নেই", "No active sessions": "কোনো সক্রিয় সেশন নেই", "No logged-out sessions yet": "এখনো কোনো লগআউট সেশন নেই", "No logo": "লোগো নেই", "No services in this group yet.": "এই গ্রুপে এখনো কোনো সার্ভিস নেই।", "No services.": "কোনো সার্ভিস নেই।", "OTP already used": "OTP আগেই ব্যবহৃত", "OTP expired": "OTP-র মেয়াদ শেষ", "OTP is not ready yet": "OTP এখনো তৈরি হয়নি", "OTP not found": "OTP পাওয়া যায়নি", "OTP popup missing": "OTP পপআপ পাওয়া যায়নি", "OTP verification required": "OTP যাচাই দরকার", "Only Email or Password is required": "শুধু ইমেইল বা পাসওয়ার্ড দিলেই চলবে", "Open": "খুলুন", "Password is too weak": "পাসওয়ার্ড খুব দুর্বল", "Password:": "পাসওয়ার্ড:", "Phones": "ফোন", "Publish the new Firestore rules to turn on the private encryption key": "ব্যক্তিগত এনক্রিপশন key চালু করতে নতুন Firestore Rules পাবলিশ করুন", "Registration Error": "রেজিস্ট্রেশন ত্রুটি", "Remove": "সরান", "Results": "ফলাফল", "Search all services": "সব সার্ভিসে খুঁজুন", "Search saved accounts": "সেভ করা অ্যাকাউন্ট খুঁজুন", "Select a service": "একটি সার্ভিস বেছে নিন", "Service not found": "সার্ভিস পাওয়া যায়নি", "Status": "অবস্থা", "System error": "সিস্টেম ত্রুটি", "Tap to Choose": "বেছে নিতে ট্যাপ করুন", "Tap to toggle": "বদলাতে ট্যাপ করুন", "This email is already registered": "এই ইমেইল আগেই রেজিস্টার করা", "Too many attempts": "অনেকবার চেষ্টা হয়েছে", "Too many attempts. Please wait": "অনেকবার চেষ্টা। একটু অপেক্ষা করুন", "Too many attempts. Try again later": "অনেকবার চেষ্টা। পরে আবার চেষ্টা করুন", "Too many wrong attempts. Request a new OTP": "অনেকবার ভুল। নতুন OTP চান", "Type to search": "খুঁজতে লিখুন", "Update info": "তথ্য আপডেট", "Upload": "আপলোড", "Use at least 8 characters": "কমপক্ষে ৮ অক্ষর দিন", "Usernames": "ইউজারনেম", "We'll send OTP to": "OTP পাঠানো হবে", "We've sent a 6-digit code to": "৬ সংখ্যার কোড পাঠানো হয়েছে", "You'll need Email + Password + OTP again.": "আবার ইমেইল, পাসওয়ার্ড ও OTP লাগবে।", "your email": "আপনার ইমেইল", "link.": "লিংক।", "Confirm Delete": "মোছা নিশ্চিত করুন", "Manage": "ম্যানেজ", "Open →": "খুলুন →", "URL": "URL", "Verified": "যাচাই হয়েছে", "Passwords match": "পাসওয়ার্ড মিলেছে", "Import failed": "ইম্পোর্ট ব্যর্থ"};
+const BNP = [
+  [/^Failed: ([\s\S]*)$/, m => 'ব্যর্থ: ' + m[1]], [/^Network error: ([\s\S]*)$/, m => 'নেটওয়ার্ক ত্রুটি: ' + m[1]], [/^Login failed: ([\s\S]*)$/, m => 'লগইন ব্যর্থ: ' + m[1]],
+  [/^Logout failed: ([\s\S]*)$/, m => 'লগআউট ব্যর্থ: ' + m[1]], [/^Backup failed: ([\s\S]*)$/, m => 'ব্যাকআপ ব্যর্থ: ' + m[1]], [/^Action failed: ([\s\S]*)$/, m => 'কাজ ব্যর্থ: ' + m[1]],
+  [/^Search failed: ([\s\S]*)$/, m => 'খোঁজা ব্যর্থ: ' + m[1]], [/^Password change failed: ([\s\S]*)$/, m => 'পাসওয়ার্ড বদল ব্যর্থ: ' + m[1]], [/^Error: ([\s\S]*)$/, m => 'ত্রুটি: ' + m[1]],
+  [/^Duplicate: ([\s\S]*)$/, m => 'ডুপ্লিকেট: ' + m[1]], [/^Backup saved: (\d+) services, (\d+) accounts$/, m => 'ব্যাকআপ সেভ হয়েছে: ' + bnd(m[1]) + 'টি সার্ভিস, ' + bnd(m[2]) + 'টি অ্যাকাউন্ট'],
+  [/^(\d+) accounts?$/, m => bnd(m[1]) + 'টি অ্যাকাউন্ট'], [/^(\d+) services?$/, m => bnd(m[1]) + 'টি সার্ভিস'], [/^(\d+) groups?$/, m => bnd(m[1]) + 'টি গ্রুপ'],
+  [/^Password is (\d+) days old$/, m => 'পাসওয়ার্ড ' + bnd(m[1]) + ' দিনের পুরনো'], [/^Expires in (.*)$/, m => 'মেয়াদ বাকি ' + m[1]],
+  [/^Moved (\d+) accounts?, (\d+) could not be moved$/, m => bnd(m[1]) + 'টি অ্যাকাউন্ট সরানো হয়েছে, ' + bnd(m[2]) + 'টি সরানো যায়নি'], [/^Key setup failed: ([\s\S]*)$/, m => 'key সেটআপ ব্যর্থ: ' + m[1]]
+];
 const _origTxt = new WeakMap(), _origAttr = new WeakMap();
+// native dialogs follow the chosen language too
+['alert', 'confirm', 'prompt'].forEach(k => { const o = window[k].bind(window); window[k] = function (msg, d) { const t = SETTINGS.lang === 'bn' ? trStr(msg) : null; return o(t || msg, d); }; });
+
 function trStr(str) {
   const t = String(str || '').trim(); if (!t) return null;
   if (BN[t]) return BN[t];
   const m = t.match(/^([^\p{L}\p{N}]+)(.+)$/u);
   if (m && BN[m[2].trim()]) return m[1] + BN[m[2].trim()];
+  for (const [re, fn] of BNP) { const x = t.match(re); if (x) return fn(x); }
   return null;
 }
 let _langObs = null, _langBusy = false;
 function langNode(n) {
   if (n.nodeType === 3) {
     const pe = n.parentElement; if (!pe || /^(SCRIPT|STYLE|TEXTAREA)$/.test(pe.tagName)) return;
-    if (SETTINGS.lang === 'bn') { const r = trStr(n.nodeValue); if (r) { if (!_origTxt.has(n)) _origTxt.set(n, n.nodeValue); n.nodeValue = n.nodeValue.replace(n.nodeValue.trim(), r); } }
+    if (SETTINGS.lang === 'bn') { const r = trStr(n.nodeValue); if (r) { if (!_origTxt.has(n)) _origTxt.set(n, n.nodeValue); n.nodeValue = n.nodeValue.replace(n.nodeValue.trim(), () => r); } }
     else if (_origTxt.has(n)) { n.nodeValue = _origTxt.get(n); _origTxt.delete(n); }
   } else if (n.nodeType === 1) {
     if (/^(SCRIPT|STYLE)$/.test(n.tagName)) return;
@@ -4182,18 +4107,80 @@ function applyLanguage() {
     _langObs.observe(document.body, { childList: true, subtree: true, characterData: true });
   }
   const f = document.getElementById('langFloat');
-  if (f) f.innerHTML = '<button onclick="setLang(\'en\')" style="' + (SETTINGS.lang !== 'bn' ? 'background:#6366f1;color:#fff' : 'background:#fff;color:#334155') + '">EN</button><button onclick="setLang(\'bn\')" style="' + (SETTINGS.lang === 'bn' ? 'background:#6366f1;color:#fff' : 'background:#fff;color:#334155') + '">বাং</button>';
+  if (f) f.innerHTML = '<button onclick="setLang(\'en\')" class="' + (SETTINGS.lang !== 'bn' ? 'on' : '') + '">EN</button><button onclick="setLang(\'bn\')" class="' + (SETTINGS.lang === 'bn' ? 'on' : '') + '">বাং</button>';
 }
-function setLang(l) { saveSettings({ lang: l }); applyLanguage(); }
-(function initLang() {
+function setLang(l) { saveSettings({ lang: l }); applyLanguage(); if (document.getElementById('stgPage')) renderSettings(); }
+
+// ═════ STYLES ═════
+(function initStyles() {
   const st = document.createElement('style');
-  st.textContent = '#langFloat{position:fixed;top:8px;right:8px;z-index:60;display:flex;border-radius:10px;overflow:hidden;border:1px solid #6366f1;box-shadow:0 2px 8px rgba(0,0,0,.2)}#langFloat button{border:0;padding:5px 10px;font-size:12px;font-weight:700}body:has(#mainContainer[style*="display: block"]) #langFloat{display:none}.old-pw-badge{margin-left:8px;background:#f59e0b;color:#fff;border-radius:8px;padding:1px 7px;font-size:11px;font-weight:700}';
+  st.textContent = `
+#toastBox{z-index:3000}.otp-overlay{z-index:2500}
+.emoji-blue{filter:grayscale(1) sepia(1) hue-rotate(178deg) saturate(7) brightness(1.15)}
+.svc-subtitle.acc{color:#FFD166!important;font-weight:700}.svc-subtitle.grp{color:#4FC3FF!important;font-weight:700}
+.svc-subtitle.grp .mini-ico,.svc-subtitle.acc .mini-ico{color:inherit!important}
+svg.h-ico{width:18px;height:18px;vertical-align:-3px;margin-right:5px}
+.em-icon svg{width:46px;height:46px;opacity:.85}
+.old-pw-badge{margin-left:8px;background:#f59e0b;color:#fff;border-radius:8px;padding:1px 7px;font-size:11px;font-weight:700}
+#langFloat{position:fixed;top:8px;right:8px;z-index:60;display:flex;border-radius:10px;overflow:hidden;border:1px solid #6366f1;box-shadow:0 2px 8px rgba(0,0,0,.2)}
+#langFloat button{border:0;padding:5px 10px;font-size:12px;font-weight:700;background:#fff;color:#334155}#langFloat button.on{background:#6366f1;color:#fff}
+body:has(#mainContainer[style*="display: block"]) #langFloat{display:none}
+.stg-page{position:fixed;inset:0;z-index:900;overflow-y:auto;background:#09090f;color:#f3f4f8;-webkit-overflow-scrolling:touch;font-family:inherit}
+.stg-page.sub{z-index:910}
+.stg-bg{position:fixed;inset:0;pointer-events:none;background:radial-gradient(700px 380px at 15% -5%,rgba(239,43,58,.30),transparent 60%),radial-gradient(600px 400px at 100% 100%,rgba(239,43,58,.16),transparent 60%)}
+.stg-in{position:relative;max-width:640px;margin:0 auto;padding:0 14px calc(env(safe-area-inset-bottom,0px) + 40px)}
+.stg-top{position:sticky;top:0;z-index:3;display:flex;align-items:center;gap:10px;padding:calc(env(safe-area-inset-top,0px) + 12px) 0 10px;background:linear-gradient(#09090f 78%,rgba(9,9,15,0))}
+.stg-back{width:44px;height:44px;border-radius:14px;border:1px solid #5a141c;background:rgba(239,43,58,.14);color:#ff6b78;display:flex;align-items:center;justify-content:center;flex-shrink:0}
+.stg-hero{flex:1;min-width:0;display:flex;align-items:center;gap:12px;padding:12px 14px;border:1px solid #7a1823;border-radius:18px;background:linear-gradient(120deg,rgba(239,43,58,.30),rgba(20,8,12,.92) 62%);box-shadow:0 0 24px rgba(239,43,58,.2) inset}
+.stg-hico{width:44px;height:44px;border-radius:14px;display:flex;align-items:center;justify-content:center;background:rgba(239,43,58,.2);color:#ff6b78;flex-shrink:0}
+.stg-title{font-size:1.1rem;font-weight:800;line-height:1.2}.stg-sub{font-size:.78rem;opacity:.72;margin-top:2px}
+.stg-chips{display:flex;gap:8px;overflow-x:auto;padding:10px 0 4px;scrollbar-width:none}.stg-chips::-webkit-scrollbar{display:none}
+.stg-chip{flex:0 0 auto;display:flex;align-items:center;gap:6px;padding:9px 14px;border-radius:12px;border:1px solid #3a1217;background:#12080c;color:#d9d9e3;font-size:.84rem;font-weight:600}
+.stg-chip.first{background:linear-gradient(90deg,#d91f2f,#ff3c4b);border-color:#ff5a68;color:#fff}
+.stg-sec{margin-top:14px;border:1px solid #2e1015;border-radius:18px;background:rgba(18,10,14,.86);overflow:hidden;scroll-margin-top:88px}
+.stg-sec-h{display:flex;align-items:center;gap:10px;padding:13px 14px;font-weight:800;font-size:1rem;color:#fff;border-bottom:1px solid #7a1823}
+.stg-sec-h svg{color:#ff4d5a}
+.stg-row{display:flex;align-items:center;gap:12px;padding:12px 14px;border-bottom:1px solid rgba(255,255,255,.06)}.stg-row:last-child{border-bottom:0}
+.stg-ri{width:34px;height:34px;display:flex;align-items:center;justify-content:center;color:#ff5a68;flex-shrink:0}
+.stg-rt{flex:1;min-width:0}.stg-rt b{display:block;font-size:.94rem;font-weight:700}.stg-rt span{display:block;font-size:.74rem;opacity:.66;margin-top:2px;line-height:1.35}
+.stg-sub-row{display:flex;align-items:center;gap:10px;padding:0 14px 12px 60px;font-size:.82rem;border-bottom:1px solid rgba(255,255,255,.06);margin-top:-4px}.stg-sub-row.dis{opacity:.38;pointer-events:none}
+.stg-num{width:86px;padding:8px 10px;border-radius:10px;border:1px solid #6b1620;background:#0d0709;color:#fff;font-size:.95rem;text-align:center}
+.stg-sw{position:relative;width:48px;height:28px;flex-shrink:0}.stg-sw input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;z-index:2}
+.stg-sw i{position:absolute;inset:0;border-radius:99px;background:#2b2b36;transition:.2s}.stg-sw i:after{content:"";position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:50%;background:#fff;transition:.2s}
+.stg-sw input:checked+i{background:linear-gradient(90deg,#ef2b3a,#ff4d5a)}.stg-sw input:checked+i:after{left:23px}
+.stg-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:9px 13px;border-radius:12px;border:1px solid #5a1a22;background:#160b0f;color:#fff;font-size:.84rem;font-weight:700;white-space:nowrap}
+.stg-btn.red{background:linear-gradient(90deg,#d91f2f,#ff3c4b);border-color:#ff5a68}.stg-btn.full{width:100%;padding:14px;font-size:.95rem}
+.stg-tiles{display:flex;gap:10px;padding:12px}.stg-tile{flex:1;min-width:0;text-align:left;padding:12px;border-radius:14px;border:1px solid #3a1217;background:#12080c;color:#fff;display:flex;align-items:center;gap:10px}
+.stg-tile svg{color:#ff5a68;flex-shrink:0}.stg-tile b{display:block;font-size:.88rem}.stg-tile span{display:block;font-size:.7rem;opacity:.65}
+.stg-seg{display:flex;border:1px solid #6b1620;border-radius:10px;overflow:hidden}.stg-seg button{padding:8px 14px;border:0;background:#0d0709;color:#fff;font-weight:700;font-size:.85rem}.stg-seg button.on{background:linear-gradient(90deg,#d91f2f,#ff3c4b)}
+.stg-load{padding:30px 10px;text-align:center;opacity:.7}
+.sec-desc{padding:10px 14px;font-size:.8rem;line-height:1.5;opacity:.8;border-bottom:1px solid rgba(255,255,255,.06)}
+.sec-cnt{margin-left:auto;font-style:normal;font-size:.85rem;padding:2px 11px;border-radius:99px}.sec-cnt.bad{background:#ef2b3a;color:#fff}.sec-cnt.ok{background:#14532d;color:#86efac}
+.sec-ok{display:flex;align-items:center;gap:8px;padding:12px 14px;color:#86efac;font-size:.85rem}
+.sec-acc{display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid rgba(255,255,255,.06)}.sec-acc:last-child{border-bottom:0}
+.sec-ai{flex:1;min-width:0}.sec-ai b{display:block;font-size:.9rem}.sec-ai span{display:block;font-size:.76rem;opacity:.7;word-break:break-all}.sec-ai em{display:block;font-style:normal;font-size:.74rem;color:#ff8a94;margin-top:3px}
+.sec-group{margin:10px 14px;border:1px dashed #6b1620;border-radius:12px}.sec-group-h{padding:8px 12px;font-size:.78rem;color:#ffb3ba;border-bottom:1px solid rgba(255,255,255,.06)}
+.sec-note{padding:12px 14px;font-size:.8rem;line-height:1.5}
+.act-row{display:flex;gap:12px;padding:11px 14px;border-bottom:1px solid rgba(255,255,255,.06)}.act-row:last-child{border-bottom:0}
+.act-ic{width:34px;height:34px;border-radius:10px;background:rgba(239,43,58,.14);color:#ff5a68;display:flex;align-items:center;justify-content:center;flex-shrink:0}
+.act-t b{display:block;font-size:.88rem}.act-t span{display:block;font-size:.76rem;opacity:.72;word-break:break-word}.act-t em{display:block;font-style:normal;font-size:.7rem;opacity:.5;margin-top:2px}
+.lk-wrap{position:fixed;inset:0;z-index:99999;background:radial-gradient(600px 400px at 50% 0%,#14264d,#070b16);display:flex;align-items:center;justify-content:center;padding:20px}
+.lk-box{width:100%;max-width:340px;text-align:center;color:#fff;font-family:inherit}.lk-box h2{margin:6px 0 4px}.lk-box p{opacity:.7;font-size:14px;margin:0 0 16px}
+.lk-ico{width:76px;height:76px;margin:0 auto 12px;border-radius:24px;background:linear-gradient(135deg,#2563eb,#1e3a8a);display:flex;align-items:center;justify-content:center;color:#fff;box-shadow:0 8px 30px rgba(37,99,235,.45)}
+.lk-in{width:100%;padding:14px;border-radius:14px;border:1px solid #334155;background:#0f1a33;color:#fff;font-size:16px;box-sizing:border-box}
+.lk-err{color:#f87171;font-size:13px;min-height:20px;margin:8px 0}
+.lk-btn{width:100%;padding:14px;border:0;border-radius:14px;background:linear-gradient(90deg,#2563eb,#4f46e5);color:#fff;font-size:16px;font-weight:700}
+.lk-fp{width:80px;height:80px;margin:20px auto 0;border-radius:50%;border:2px solid #3b82f6;background:rgba(59,130,246,.14);color:#93c5fd;display:flex;align-items:center;justify-content:center;animation:lkp 2.2s infinite}
+@keyframes lkp{0%{box-shadow:0 0 0 0 rgba(59,130,246,.5)}70%{box-shadow:0 0 0 16px rgba(59,130,246,0)}100%{box-shadow:0 0 0 0 rgba(59,130,246,0)}}
+.lk-out{margin-top:16px;background:none;border:0;color:#94a3b8;font-size:14px}
+.qr-wrap{display:flex;gap:8px;align-items:stretch}.qr-wrap input{flex:1;min-width:0}
+.qr-ib{width:48px;flex:0 0 48px;border-radius:12px;border:1.5px solid #3b82f6;background:rgba(59,130,246,.14);color:#7fb2ff;display:flex;align-items:center;justify-content:center}`;
   document.head.appendChild(st);
   const f = document.createElement('div'); f.id = 'langFloat'; document.body.appendChild(f);
   applyLanguage();
 })();
 
-// ═════ PASSWORD AGE (reminder badge) ═════
+// ═════ PASSWORD AGE BADGE ═════
 function pwAgeDays(a) { const t = new Date(a.pwChangedAt || a.createdAt || 0).getTime(); return t ? Math.floor((Date.now() - t) / 86400000) : 0; }
 function pwOldBadge(a) {
   if (!SETTINGS.reminder || !a || !a.password) return '';
@@ -4201,110 +4188,316 @@ function pwOldBadge(a) {
   return d > lim ? '<span class="old-pw-badge">Password is ' + d + ' days old</span>' : '';
 }
 
-// ═════ AUTO-HIDE + FINGERPRINT TO VIEW ═════
-function renderAccountDetailsPopup(res, hasOTP) {
-  __renderDetailsOrig(res, hasOTP);
-  if (!SETTINGS.autoHide) return;
-  document.querySelectorAll('#modalContent .pm-info-value.mono').forEach(el => {
-    const real = el.textContent; let tm = null;
-    const hide = () => { el.textContent = '••••••••'; el.style.cursor = 'pointer'; };
-    const show = () => { el.textContent = real; clearTimeout(tm); tm = setTimeout(hide, 10000); };
-    el.addEventListener('click', e => { e.stopPropagation(); if (el.textContent === '••••••••') show(); });
-    tm = setTimeout(hide, 10000);
-  });
-}
-async function showAccountDetails(accId, btnEl) {
-  if (SETTINGS.fpView && fpEnabled()) {
-    try { await fpVerify(); } catch (e) { toast('Fingerprint required', 'error'); return; }
-  }
-  return __showAccountDetailsOrig(accId, btnEl);
-}
-
-// ═════ FINGERPRINT (WebAuthn, checked by your phone; the site never gets your fingerprint) ═════
+// ═════ FINGERPRINT (WebAuthn; your phone checks the finger, this site never receives it) ═════
 const FP_KEY = 'am_fp_cred';
 function fpState() { try { return JSON.parse(localStorage.getItem(FP_KEY) || 'null'); } catch (e) { return null; } }
 function fpEnabled() { const st = fpState(); return !!(st && CURRENT_USER_UID && st.uid === CURRENT_USER_UID); }
+function fpRefreshOn() { try { return !!CURRENT_USER_UID && localStorage.getItem('am_fp_refresh') === CURRENT_USER_UID; } catch (e) { return false; } }
 async function fpRegister() {
-  if (!window.PublicKeyCredential || !navigator.credentials) throw new Error('This browser does not support fingerprint');
-  const cred = await navigator.credentials.create({ publicKey: { challenge: crypto.getRandomValues(new Uint8Array(32)), rp: { name: 'Account Manager' }, user: { id: new TextEncoder().encode(String(CURRENT_USER_UID).slice(0, 60)), name: CURRENT_USER.email, displayName: CURRENT_USER.email }, pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }], authenticatorSelection: { authenticatorAttachment: 'platform', userVerification: 'required' }, timeout: 60000 } });
+  if (!window.PublicKeyCredential || !navigator.credentials) throw new Error(L('This browser does not support fingerprint', 'এই ব্রাউজার ফিঙ্গারপ্রিন্ট সমর্থন করে না'));
+  const cred = await navigator.credentials.create({ publicKey: { challenge: crypto.getRandomValues(new Uint8Array(32)), rp: { name: 'Account Manager' }, user: { id: new TextEncoder().encode(String(CURRENT_USER_UID).slice(0, 60)), name: CURRENT_USER.email, displayName: CURRENT_USER.email }, pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }], authenticatorSelection: { authenticatorAttachment: 'platform', userVerification: 'required', residentKey: 'discouraged' }, timeout: 60000 } });
   localStorage.setItem(FP_KEY, JSON.stringify({ uid: CURRENT_USER_UID, id: b64(new Uint8Array(cred.rawId)) }));
+  logActivity('fp_on', '');
 }
 async function fpVerify() {
-  const st = fpState(); if (!st) throw new Error('Fingerprint is not set up');
-  await navigator.credentials.get({ publicKey: { challenge: crypto.getRandomValues(new Uint8Array(32)), allowCredentials: [{ type: 'public-key', id: unb64(st.id) }], userVerification: 'required', timeout: 60000 } });
+  const st = fpState(); if (!st) throw new Error('no fingerprint');
+  await navigator.credentials.get({ publicKey: { challenge: crypto.getRandomValues(new Uint8Array(32)), allowCredentials: [{ type: 'public-key', id: unb64(st.id), transports: ['internal'] }], userVerification: 'required', timeout: 60000 } });
   return true;
 }
-async function toggleFpLogin(el) {
-  if (el.checked) {
-    try { await fpRegister(); toast('Fingerprint turned on for this device', 'success'); }
-    catch (e) { el.checked = false; toast('Fingerprint failed: ' + (e.message || 'cancelled'), 'error'); }
-  } else { try { localStorage.removeItem(FP_KEY); } catch (e) {} toast('Fingerprint turned off', 'success'); }
+function fpOff() { try { localStorage.removeItem(FP_KEY); localStorage.removeItem('am_fp_refresh'); } catch (e) {} logActivity('fp_off', ''); }
+(function earlyCover() {
+  try {
+    if (!localStorage.getItem('am_fp_refresh')) return;
+    if (!fpState()) { localStorage.removeItem('am_fp_refresh'); return; }
+    const c = document.createElement('div'); c.id = 'fpCover'; c.className = 'lk-wrap'; c.innerHTML = '<div class="lk-ico">' + ico('lock', 36) + '</div>';
+    document.body.appendChild(c); setTimeout(() => { if (!CURRENT_USER && c.parentNode) c.remove(); }, 12000);
+  } catch (e) {}
+})();
+
+// ═════ AUTO-LOCK + LOCK SCREEN ═════
+let LOCKED = false, _lastAct = Date.now();
+function checkLock() { if (!SETTINGS.autoLock || !CURRENT_USER || LOCKED) return; if (Date.now() - _lastAct >= Math.max(1, Number(SETTINGS.autoLockMin) || 5) * 60000) showLock('idle'); }
+function startAutoLock() {
+  if (window.__lockInit) return; window.__lockInit = true; _lastAct = Date.now();
+  ['click', 'keydown', 'touchstart', 'scroll', 'mousemove'].forEach(ev => document.addEventListener(ev, () => { if (!LOCKED) _lastAct = Date.now(); }, { passive: true }));
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) checkLock(); });
+  setInterval(checkLock, 10000);
 }
-function fpLockHook(o) {
-  if (!fpEnabled()) return;
-  const b = document.createElement('button'); b.textContent = '👆 Use fingerprint';
-  b.style.cssText = 'margin-top:12px;width:100%;padding:13px;border:1px solid #6366f1;border-radius:12px;background:none;color:#fff;font-size:15px';
-  const out = o.querySelector('#lockOut'); out.parentNode.insertBefore(b, out);
-  const go = async () => { try { await fpVerify(); o.remove(); LOCKED = false; _lastAct = Date.now(); } catch (e) {} };
-  b.onclick = go; setTimeout(go, 400);
-  applyLanguage();
+function showLock(reason) {
+  if (LOCKED) return; LOCKED = true;
+  if (isModalOpen) closeModal();
+  closePages();
+  const cv = document.getElementById('fpCover'); if (cv) cv.remove();
+  logActivity('lock', reason === 'refresh' ? 'page opened' : 'idle');
+  const fp = fpEnabled();
+  const o = document.createElement('div'); o.id = 'lockScreen'; o.className = 'lk-wrap';
+  o.innerHTML = '<div class="lk-box"><div class="lk-ico">' + ico('lock', 38) + '</div><h2>' + L('Locked', 'লক করা') + '</h2><p>' + L('Enter your login password to continue', 'চালিয়ে যেতে লগইন পাসওয়ার্ড দিন') + '</p>' +
+    '<input id="lockPw" class="lk-in" type="password" placeholder="' + L('Password', 'পাসওয়ার্ড') + '" autocomplete="current-password"><div id="lockErr" class="lk-err"></div>' +
+    '<button id="lockBtn" class="lk-btn">' + L('Unlock', 'আনলক') + '</button>' +
+    (fp ? '<button id="lockFp" class="lk-fp" aria-label="' + L('Use fingerprint', 'ফিঙ্গারপ্রিন্ট ব্যবহার করুন') + '">' + ico('fingerprint', 42) + '</button>' : '') +
+    '<button id="lockOut" class="lk-out">' + L('Logout', 'লগআউট') + '</button></div>';
+  document.body.appendChild(o);
+  const err = m => { const e = document.getElementById('lockErr'); if (e) e.textContent = m; };
+  const done = how => { o.remove(); LOCKED = false; _lastAct = Date.now(); logActivity('unlock', how); };
+  const byPw = async () => {
+    const pw = document.getElementById('lockPw').value; if (!pw) return;
+    const b = document.getElementById('lockBtn'); b.disabled = true;
+    try { await reauthenticateWithCredential(auth.currentUser, EmailAuthProvider.credential(CURRENT_USER.email, pw)); done('password'); }
+    catch (e) { err(String(e.code || '').includes('too-many') ? L('Too many tries. Wait a bit', 'অনেকবার চেষ্টা। একটু অপেক্ষা করুন') : L('Wrong password', 'ভুল পাসওয়ার্ড')); logActivity('unlock_failed', 'password'); b.disabled = false; }
+  };
+  const byFp = async () => { try { err(''); await fpVerify(); done('fingerprint'); } catch (e) { err(L('Fingerprint not recognized. Try again or use your password', 'ফিঙ্গারপ্রিন্ট মেলেনি। আবার চেষ্টা করুন বা পাসওয়ার্ড দিন')); } };
+  document.getElementById('lockBtn').onclick = byPw;
+  document.getElementById('lockPw').addEventListener('keydown', e => { if (e.key === 'Enter') byPw(); });
+  if (fp) { document.getElementById('lockFp').onclick = byFp; setTimeout(byFp, 350); }
+  document.getElementById('lockOut').onclick = () => { o.remove(); LOCKED = false; doLogout(); };
 }
 
-// ═════ BREACH CHECK + SECURITY CHECK ═════
+// ═════ ACCOUNT DETAILS: auto-hide + fingerprint to view ═════
+const _ah = {};
+function ahSec() { return Math.max(1, Number(SETTINGS.autoHideSec) || 10); }
+function ahMaskNow() { document.querySelectorAll('#modalContent .pm-info-value.mono').forEach(e => { if (!e.dataset.real) e.dataset.real = e.textContent; e.textContent = '••••••••'; e.dataset.masked = '1'; e.style.cursor = 'pointer'; e.title = L('Tap to show', 'দেখতে ট্যাপ করুন'); }); }
+function ahSchedule(id) {
+  const st = _ah[id]; if (!st) return; clearTimeout(st.t);
+  const els = document.querySelectorAll('#modalContent .pm-info-value.mono'); if (!els.length) return;
+  els.forEach(e => {
+    if (!e.dataset.real) e.dataset.real = e.textContent;
+    e.onclick = () => { if (e.dataset.masked) { e.textContent = e.dataset.real; delete e.dataset.masked; e.style.cursor = ''; e.title = ''; st.until = Date.now() + ahSec() * 1000; ahSchedule(id); } };
+  });
+  const left = st.until - Date.now();
+  if (left <= 0) ahMaskNow(); else st.t = setTimeout(ahMaskNow, left);
+}
+function renderAccountDetailsPopup(res, hasOTP) {
+  __renderDetailsOrig(res, hasOTP);
+  if (!SETTINGS.autoHide || !res || !res.id) return;
+  if (!_ah[res.id]) _ah[res.id] = { until: Date.now() + ahSec() * 1000 };
+  ahSchedule(res.id);
+}
+async function showAccountDetails(accId, btnEl) {
+  if (SETTINGS.fpView && fpEnabled()) { try { await fpVerify(); } catch (e) { toast(L('Fingerprint required', 'ফিঙ্গারপ্রিন্ট দরকার'), 'error'); return; } }
+  delete _ah[accId];
+  logActivity('view', (CURRENT_SERVICE && CURRENT_SERVICE.name) || '');
+  return __showAccountDetailsOrig(accId, btnEl);
+}
+
+// ═════ PAGES (full screen, used by Settings and its sub pages) ═════
+function mountPage(id, html, sub) {
+  let p = document.getElementById(id); const keep = p ? p.scrollTop : 0;
+  if (!p) { p = document.createElement('div'); p.id = id; p.className = 'stg-page' + (sub ? ' sub' : ''); document.body.appendChild(p); }
+  p.innerHTML = '<div class="stg-bg"></div><div class="stg-in">' + html + '</div>'; p.scrollTop = keep; return p;
+}
+function pageTop(title, sub, ic, backFn) { return '<div class="stg-top"><button class="stg-back" onclick="' + backFn + '" aria-label="Back">' + ico('back', 22) + '</button><div class="stg-hero"><div class="stg-hico">' + ico(ic, 28) + '</div><div style="min-width:0"><div class="stg-title">' + title + '</div><div class="stg-sub">' + sub + '</div></div></div></div>'; }
+function closePage(id) { const p = document.getElementById(id); if (p) p.remove(); }
+function closePages() { document.querySelectorAll('.stg-page').forEach(p => p.remove()); }
+function stgGo(id) { const e = document.getElementById(id); if (e) e.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
+
+// ═════ SETTINGS PAGE ═════
+function sw(on, fn) { return '<label class="stg-sw"><input type="checkbox" ' + (on ? 'checked ' : '') + 'onchange="' + fn + '"><i></i></label>'; }
+function srow(ic, t, d, ctl) { return '<div class="stg-row"><div class="stg-ri">' + ico(ic, 24) + '</div><div class="stg-rt"><b>' + t + '</b><span>' + d + '</span></div>' + (ctl || '') + '</div>'; }
+function nrow(key, on, label, unit, min, max) { return '<div class="stg-sub-row' + (on ? '' : ' dis') + '"><span>' + label + '</span><input class="stg-num" type="number" inputmode="numeric" min="' + min + '" max="' + max + '" value="' + (Number(SETTINGS[key]) || '') + '" onchange="stgNum(\'' + key + '\',this,' + min + ',' + max + ')"><span>' + unit + '</span></div>'; }
+function sbtn(txt, fn, red) { return '<button class="stg-btn' + (red ? ' red' : '') + '" onclick="' + fn + '">' + txt + ico('chev', 14) + '</button>'; }
+function secH(ic, t) { return '<div class="stg-sec-h">' + ico(ic, 22) + t + '</div>'; }
+function renderSettings() {
+  const S = SETTINGS, fp = fpEnabled();
+  const chips = [['security', 'shield', L('Security', 'নিরাপত্তা')], ['insights', 'bars', L('Insights', 'পর্যালোচনা')], ['data', 'database', L('Data', 'ডেটা')], ['backup', 'cloud', L('Backup & Export', 'ব্যাকআপ')], ['app', 'grid', L('App', 'অ্যাপ')]]
+    .map((c, i) => '<button class="stg-chip' + (i ? '' : ' first') + '" onclick="stgGo(\'sec-' + c[0] + '\')">' + ico(c[1], 16) + c[2] + '</button>').join('');
+  const security = secH('shield', L('Security', 'নিরাপত্তা')) +
+    srow('lock', L('Change Password', 'পাসওয়ার্ড বদলান'), L('Update your account password', 'আপনার অ্যাকাউন্টের পাসওয়ার্ড বদলান'), sbtn(L('Change', 'বদলান'), 'stgChangePw()')) +
+    srow('clock', L('Auto-lock', 'অটো-লক'), L('Lock the app after you stop using it', 'ব্যবহার বন্ধ করলে অ্যাপ নিজে লক হবে'), sw(S.autoLock, "stgSet('autoLock',this.checked)")) +
+    nrow('autoLockMin', S.autoLock, L('Lock after', 'লক হবে'), L('minutes', 'মিনিট পর'), 1, 1440) +
+    srow('bell', L('Password reminder', 'পাসওয়ার্ড রিমাইন্ডার'), L('Warn when a saved password is old', 'পাসওয়ার্ড পুরনো হলে সতর্ক করবে'), sw(S.reminder, "stgSet('reminder',this.checked)")) +
+    nrow('reminderDays', S.reminder, L('Remind after', 'রিমাইন্ড করবে'), L('days', 'দিন পর'), 1, 3650) +
+    srow('fingerprint', L('Fingerprint login (this device)', 'ফিঙ্গারপ্রিন্ট লগইন (এই ডিভাইস)'), L('Unlock the locked app with your fingerprint', 'লক হলে ফিঙ্গারপ্রিন্ট দিয়ে খুলুন'), sw(fp, 'stgFp(this)')) +
+    srow('fprefresh', L('Fingerprint on every refresh (this device)', 'প্রতি রিফ্রেশে ফিঙ্গারপ্রিন্ট (এই ডিভাইস)'), L('Ask for fingerprint each time the page is opened or refreshed', 'পেজ খুললে বা রিফ্রেশ করলে প্রতিবার ফিঙ্গারপ্রিন্ট চাইবে'), sw(fpRefreshOn(), 'stgFpRefresh(this)')) +
+    srow('eye', L('Fingerprint to view password', 'পাসওয়ার্ড দেখতে ফিঙ্গারপ্রিন্ট'), L('Ask for fingerprint before opening an account', 'অ্যাকাউন্ট খোলার আগে ফিঙ্গারপ্রিন্ট চাইবে'), sw(S.fpView && fp, 'stgFpView(this)')) +
+    srow('eyeoff', L('Auto-hide password', 'পাসওয়ার্ড নিজে ঢাকা'), L('Hide the password again after some seconds', 'কিছু সেকেন্ড পর পাসওয়ার্ড আবার ঢেকে যাবে'), sw(S.autoHide, "stgSet('autoHide',this.checked)")) +
+    nrow('autoHideSec', S.autoHide, L('Hide after', 'ঢাকবে'), L('seconds', 'সেকেন্ড পর'), 1, 3600) +
+    srow('clipboard', L('Clipboard auto-clear', 'ক্লিপবোর্ড নিজে মোছা'), L('Clear copied passwords after some seconds', 'কপি করা পাসওয়ার্ড কিছু সেকেন্ড পর মুছে যাবে'), sw(S.clipClear, "stgSet('clipClear',this.checked)")) +
+    nrow('clipSec', S.clipClear, L('Clear after', 'মুছবে'), L('seconds (5 to 600)', 'সেকেন্ড পর (৫ থেকে ৬০০)'), 5, 600) +
+    srow('activity', L('Activity log', 'অ্যাক্টিভিটি লগ'), L('Record what happens in your account', 'আপনার অ্যাকাউন্টে কী ঘটছে তা লিখে রাখবে'), sw(S.activityLog, "stgSet('activityLog',this.checked)"));
+  const insights = secH('bars', L('Insights', 'পর্যালোচনা')) +
+    srow('shield', L('Security check and breach check', 'নিরাপত্তা ও ফাঁস পরীক্ষা'), L('Find weak, reused, old and leaked passwords', 'দুর্বল, একই, পুরনো ও ফাঁস হওয়া পাসওয়ার্ড খুঁজুন'), sbtn(L('Check Now', 'দেখুন'), 'openSecurity()', true)) +
+    srow('activity', L('Activity log', 'অ্যাক্টিভিটি লগ'), L('See the full history of actions', 'সব কাজের ইতিহাস দেখুন'), sbtn(L('View Log', 'লগ দেখুন'), 'openActivity()'));
+  const data = secH('database', L('Data', 'ডেটা')) + srow('trash', L('Trash', 'ট্র্যাশ'), L('Restore or delete removed items (kept 30 days)', 'মোছা জিনিস ফেরান বা চিরতরে মুছুন (৩০ দিন থাকে)'), sbtn(L('Open Trash', 'ট্র্যাশ খুলুন'), 'openTrash()'));
+  const backup = secH('cloud', L('Backup & Export', 'ব্যাকআপ')) +
+    '<div class="stg-tiles"><button class="stg-tile" onclick="doExportBackup()">' + ico('download', 26) + '<div><b>' + L('Export', 'এক্সপোর্ট') + '</b><span>' + L('Save an encrypted file', 'এনক্রিপ্টেড ফাইল সেভ') + '</span></div></button>' +
+    '<button class="stg-tile" onclick="doImportBackup()">' + ico('upload', 26) + '<div><b>' + L('Import', 'ইম্পোর্ট') + '</b><span>' + L('Restore from a file', 'ফাইল থেকে ফেরান') + '</span></div></button></div>' +
+    srow('key', L('Recovery code', 'রিকভারি কোড'), L('Secret. Needs an email code (OTP) to view', 'গোপন। দেখতে ইমেইল কোড (OTP) লাগবে'), sbtn(L('Show', 'দেখুন'), 'doShowRecovery()'));
+  const inst = (_installEvt || !isStandalone()) ? srow('install', L('Install app', 'অ্যাপ ইনস্টল'), L('Add this app to your home screen', 'হোম স্ক্রিনে অ্যাপ যোগ করুন'), sbtn(L('Install App', 'ইনস্টল'), 'doInstallApp()', true)) : '';
+  const app = secH('grid', L('App', 'অ্যাপ')) +
+    srow('globe', L('Language', 'ভাষা'), L('Choose your preferred language', 'পছন্দের ভাষা বেছে নিন'), '<div class="stg-seg"><button class="' + (S.lang !== 'bn' ? 'on' : '') + '" onclick="setLang(\'en\')">EN</button><button class="' + (S.lang === 'bn' ? 'on' : '') + '" onclick="setLang(\'bn\')">বাং</button></div>') + inst;
+  mountPage('stgPage',
+    pageTop(L('Security Settings', 'সিকিউরিটি সেটিংস'), L('Keep your account safe and secure', 'আপনার অ্যাকাউন্ট নিরাপদ রাখুন'), 'shield', 'closePages()') +
+    '<div class="stg-chips">' + chips + '</div>' +
+    '<div class="stg-sec" id="sec-security">' + security + '</div><div class="stg-sec" id="sec-insights">' + insights + '</div><div class="stg-sec" id="sec-data">' + data + '</div><div class="stg-sec" id="sec-backup">' + backup + '</div><div class="stg-sec" id="sec-app">' + app + '</div>' +
+    '<div style="margin-top:16px"><button class="stg-btn red full" onclick="stgLogout()">' + ico('logout', 18) + L('Logout', 'লগআউট') + '</button></div>', false);
+}
+function openSettings() { if (isModalOpen) closeModal(); renderSettings(); }
+function stgSet(key, val) { saveSettings({ [key]: val }); logActivity('settings', key + ' = ' + val); renderSettings(); }
+function stgNum(key, el, min, max) {
+  const v = Math.round(Number(el.value));
+  if (!isFinite(v) || v < min || v > max) { toast(L('Enter a number from ' + min + ' to ' + max, min + ' থেকে ' + max + ' এর মধ্যে একটি সংখ্যা দিন'), 'error'); el.value = SETTINGS[key]; return; }
+  stgSet(key, v);
+}
+async function stgFp(el) {
+  if (el.checked) { try { await fpRegister(); toast(L('Fingerprint turned on for this device', 'এই ডিভাইসে ফিঙ্গারপ্রিন্ট চালু হয়েছে'), 'success'); } catch (e) { el.checked = false; toast(L('Fingerprint failed: ', 'ফিঙ্গারপ্রিন্ট ব্যর্থ: ') + (e.message || L('cancelled', 'বাতিল')), 'error'); } }
+  else { fpOff(); toast(L('Fingerprint turned off', 'ফিঙ্গারপ্রিন্ট বন্ধ হয়েছে'), 'success'); }
+  renderSettings();
+}
+async function stgFpRefresh(el) {
+  if (el.checked) {
+    try { if (!fpEnabled()) await fpRegister(); localStorage.setItem('am_fp_refresh', CURRENT_USER_UID); logActivity('settings', 'fingerprint on refresh = true'); toast(L('Fingerprint will be asked on every refresh', 'প্রতি রিফ্রেশে ফিঙ্গারপ্রিন্ট চাইবে'), 'success'); }
+    catch (e) { el.checked = false; toast(L('Fingerprint failed: ', 'ফিঙ্গারপ্রিন্ট ব্যর্থ: ') + (e.message || L('cancelled', 'বাতিল')), 'error'); }
+  } else { try { localStorage.removeItem('am_fp_refresh'); } catch (e) {} logActivity('settings', 'fingerprint on refresh = false'); }
+  renderSettings();
+}
+async function stgFpView(el) {
+  if (el.checked && !fpEnabled()) { try { await fpRegister(); } catch (e) { el.checked = false; toast(L('Fingerprint failed: ', 'ফিঙ্গারপ্রিন্ট ব্যর্থ: ') + (e.message || L('cancelled', 'বাতিল')), 'error'); return; } }
+  stgSet('fpView', el.checked);
+}
+function stgChangePw() { showChangePasswordModal(); }
+function stgLogout() { closePages(); doLogout(); }
+
+// ═════ BACKUP: export / import / recovery code ═════
+async function doExportBackup() {
+  const p1 = prompt(L('Choose a backup password (at least 8 characters). It is not saved anywhere. If you forget it the file cannot be opened.', 'ব্যাকআপ পাসওয়ার্ড দিন (কমপক্ষে ৮ অক্ষর)। এটা কোথাও সেভ থাকে না। ভুলে গেলে ফাইল খোলা যাবে না।'));
+  if (!p1) return; if (p1.length < 8) return toast('Use at least 8 characters', 'error');
+  if (prompt(L('Type the backup password again', 'ব্যাকআপ পাসওয়ার্ড আবার লিখুন')) !== p1) return toast('Passwords do not match', 'error');
+  try { const r = await exportBackupFile(p1); toast('Backup saved: ' + r.services + ' services, ' + r.accounts + ' accounts', 'success'); } catch (e) { toast('Backup failed: ' + (e.message || e), 'error'); }
+}
+function doImportBackup() {
+  const inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.amb,application/octet-stream,.json';
+  inp.onchange = async () => {
+    const f = inp.files[0]; if (!f) return;
+    try {
+      const pw = prompt(L('Backup password', 'ব্যাকআপ পাসওয়ার্ড')); if (!pw) return;
+      const bk = await decryptBackup(JSON.parse(await f.text()), pw);
+      if (!confirm(L('Found ' + bk.services.length + ' services and ' + bk.accounts.length + ' accounts. Items that already exist will be skipped. Import?', bk.services.length + 'টি সার্ভিস ও ' + bk.accounts.length + 'টি অ্যাকাউন্ট পাওয়া গেছে। যেগুলো আগে থেকেই আছে সেগুলো বাদ যাবে। ইম্পোর্ট করবেন?'))) return;
+      const r = await importBackupObject(bk); invalidateServices(); invalidateAccounts();
+      const msg = (r.createdS || r.createdA)
+        ? L('Added ' + r.createdS + ' services and ' + r.createdA + ' accounts. Skipped ' + r.skippedA + ' that already exist.', r.createdS + 'টি সার্ভিস ও ' + r.createdA + 'টি অ্যাকাউন্ট যোগ হয়েছে। আগে থেকে থাকা ' + r.skippedA + 'টি বাদ গেছে।')
+        : L('Nothing new to import. Everything already exists.', 'নতুন কিছু নেই। সবই আগে থেকে আছে।');
+      toast(msg, 'success'); renderHome();
+    } catch (e) { toast(e.message || 'Import failed', 'error'); }
+  };
+  inp.click();
+}
+async function doShowRecovery() {
+  if (!CURRENT_USER) return;
+  OTP_CONTEXT = { email: CURRENT_USER.email, purpose: 'login', mode: 'recovery' };
+  try {
+    const res = await otpRequest('sendOtp', { email: CURRENT_USER.email, purpose: 'login' });
+    if (!res.success) { toast('Could not send OTP', 'error'); OTP_CONTEXT = null; return; }
+    openOtpPopup();
+  } catch (e) { toast('Network error', 'error'); OTP_CONTEXT = null; }
+}
+async function showRecoveryCode() {
+  try {
+    const code = await getRecoveryCode(); logActivity('recovery_view', '');
+    openModal('<div style="padding:20px"><h3 style="margin:0 0 8px">' + ico('key', 20) + ' ' + L('Recovery code', 'রিকভারি কোড') + '</h3><p style="font-size:13px;opacity:.75;margin:0 0 12px">' + L('Keep this secret. It restores your encryption key if it is ever lost. Never share it.', 'এটা গোপন রাখুন। key হারিয়ে গেলে এটা দিয়ে ফেরানো যায়। কাউকে দেবেন না।') + '</p><div style="padding:14px;border-radius:12px;background:rgba(0,0,0,.35);border:1px solid rgba(255,255,255,.15);font-family:monospace;font-size:15px;word-break:break-all;user-select:all">' + esc(code) + '</div><div style="display:flex;gap:10px;margin-top:14px"><button class="btn btn-cancel" style="flex:1" onclick="closeModal()">' + L('Close', 'বন্ধ') + '</button><button class="btn" style="flex:1" onclick="copyText(\'' + esc(code) + '\', this)">' + L('Copy', 'কপি') + '</button></div></div>');
+  } catch (e) { toast('Key not available', 'error'); }
+}
+
+// ═════ TRASH ═════
+async function openTrash() {
+  mountPage('stgTrash', pageTop(L('Trash', 'ট্র্যাশ'), L('Deleted items stay here for 30 days', 'মোছা জিনিস ৩০ দিন এখানে থাকে'), 'trash', "closePage('stgTrash')") + '<div id="trashBody" class="stg-load">' + L('Loading...', 'লোড হচ্ছে...') + '</div>', true);
+  await drawTrash();
+}
+async function drawTrash() {
+  const el = document.getElementById('trashBody'); if (!el) return;
+  try {
+    const t = await fsGetTrash(); el.className = '';
+    if (!t.services.length && !t.accounts.length) { el.innerHTML = '<div class="stg-sec"><div class="sec-note">' + L('Trash is empty.', 'ট্র্যাশ খালি।') + '</div></div>'; return; }
+    const row = (title, sub, left, kind, id) => '<div class="sec-acc"><div class="sec-ai"><b>' + esc(title) + '</b><span>' + esc(sub) + '</span><em>' + L(left + ' days left', left + ' দিন বাকি') + '</em></div><button class="stg-btn" onclick="stgTrash(\'restore\',\'' + kind + '\',\'' + id + '\')">' + ico('undo', 15) + L('Restore', 'ফেরান') + '</button><button class="stg-btn red" onclick="stgTrash(\'purge\',\'' + kind + '\',\'' + id + '\')">' + ico('trash', 15) + '</button></div>';
+    el.innerHTML = '<div class="stg-sec">' + t.services.map(s => row(s.name, (s.isGroup ? L('Group', 'গ্রুপ') : L('Service', 'সার্ভিস')) + (s.accCount ? ', ' + s.accCount + ' ' + L('accounts', 'অ্যাকাউন্ট') : '') + (s.kids ? ', ' + s.kids + ' ' + L('services', 'সার্ভিস') : ''), trashDaysLeft(s.deletedAt), 'service', s.id)).join('') +
+      t.accounts.map(a => row(a.label, L('Account in ', 'অ্যাকাউন্ট: ') + (a.serviceName || ''), trashDaysLeft(a.deletedAt), 'account', a.id)).join('') + '</div>';
+  } catch (e) { el.textContent = L('Could not load Trash', 'ট্র্যাশ লোড হয়নি'); }
+}
+async function stgTrash(act, kind, id) {
+  try {
+    if (act === 'purge' && !confirm(L('Delete forever? This cannot be undone.', 'চিরতরে মুছবেন? এটা ফেরানো যাবে না।'))) return;
+    if (kind === 'service') await (act === 'restore' ? restoreService(id) : purgeService(id)); else await (act === 'restore' ? restoreAccount(id) : purgeAccount(id));
+    logActivity(act === 'restore' ? 'restore' : 'purge', kind);
+    invalidateServices(); invalidateAccounts(); await drawTrash(); if (act === 'restore') renderHome();
+  } catch (e) { toast('Action failed: ' + (e.message || e), 'error'); }
+}
+
+// ═════ SECURITY CHECK + BREACH CHECK ═════
 async function sha1hex(str) { const h = await crypto.subtle.digest('SHA-1', new TextEncoder().encode(str)); return Array.from(new Uint8Array(h)).map(x => x.toString(16).padStart(2, '0')).join('').toUpperCase(); }
 async function pwnedCount(pw) {
   const h = await sha1hex(pw);
   const r = await fetch('https://api.pwnedpasswords.com/range/' + h.slice(0, 5), { headers: { 'Add-Padding': 'true' } });
   if (!r.ok) throw new Error('Breach service error');
-  const lines = (await r.text()).split('\n');
-  for (const ln of lines) { const [suf, c] = ln.trim().split(':'); if (suf === h.slice(5)) return Number(c) || 0; }
+  for (const ln of (await r.text()).split('\n')) { const [suf, c] = ln.trim().split(':'); if (suf === h.slice(5)) return Number(c) || 0; }
   return 0;
 }
 function pwWeak(p) { if (p.length < 8) return true; let c = 0; if (/[a-z]/.test(p)) c++; if (/[A-Z]/.test(p)) c++; if (/\d/.test(p)) c++; if (/[^A-Za-z0-9]/.test(p)) c++; return c < 3 && p.length < 12; }
-let _secData = null;
+let _sec = { all: [], byPw: {} };
+function svcNameOf(id) { return ((SERVICES.find(x => x.id === id) || {}).name || L('Service', 'সার্ভিস')); }
+function secAcc(a, note) { return '<div class="sec-acc"><div class="sec-ai"><b>' + esc(svcNameOf(a.serviceId)) + '</b><span>' + esc(a.email || a.username || a.phone || L('(no name)', '(নাম নেই)')) + '</span>' + (note ? '<em>' + note + '</em>' : '') + '</div><button class="stg-btn red" onclick="goEdit(\'' + esc(a.id) + '\')">' + ico('pencil', 15) + L('Change', 'বদলান') + '</button></div>'; }
+function secCat(ic, title, desc, count, inner) { return '<div class="stg-sec"><div class="stg-sec-h">' + ico(ic, 22) + title + '<em class="sec-cnt ' + (count ? 'bad' : 'ok') + '">' + bnNum(count) + '</em></div><div class="sec-desc">' + desc + '</div>' + (count ? inner : '<div class="sec-ok">' + ico('check', 18) + L('All good here', 'এখানে সব ঠিক আছে') + '</div>') + '</div>'; }
 async function openSecurity() {
-  if (isModalOpen) closeModal();
-  openModal('<div style="padding:18px;max-height:80vh;overflow:auto"><h3 style="margin:0 0 8px">🛡 Security check</h3><div id="secBody">Loading...</div><button onclick="closeModal()" style="margin-top:14px;width:100%;padding:12px;border-radius:12px;border:1px solid rgba(128,128,128,.4);background:none;color:inherit">Close</button></div>');
+  mountPage('stgSec', pageTop(L('Security check', 'নিরাপত্তা পরীক্ষা'), L('Weak, reused, old and leaked passwords', 'দুর্বল, একই, পুরনো ও ফাঁস হওয়া পাসওয়ার্ড'), 'shield', "closePage('stgSec')") + '<div id="secBody" class="stg-load">' + L('Loading...', 'লোড হচ্ছে...') + '</div>', true);
   try {
     const accs = (await fsGetAllAccounts()).filter(a => a.password);
-    const nm = id => ((SERVICES.find(x => x.id === id) || {}).name || 'Service');
-    const lbl = a => nm(a.serviceId) + ' — ' + (a.email || a.username || a.phone || '(no name)');
     const lim = Number(SETTINGS.reminderDays) || 90;
     const byPw = {}; accs.forEach(a => { (byPw[a.password] = byPw[a.password] || []).push(a); });
-    _secData = { byPw, lbl };
-    const weak = accs.filter(a => pwWeak(a.password)).map(lbl);
-    const reused = accs.filter(a => byPw[a.password].length > 1).map(lbl);
-    const old = accs.filter(a => pwAgeDays(a) > lim).map(a => lbl(a) + ' (' + pwAgeDays(a) + ' days)');
-    const no2 = accs.filter(a => !a['2fa']).map(lbl);
-    const sec = (t, arr) => '<details style="padding:9px 0;border-bottom:1px solid rgba(128,128,128,.2)"><summary style="cursor:pointer"><b>' + t + '</b> — ' + arr.length + '</summary>' + (arr.length ? '<ul style="margin:6px 0 0 18px;padding:0;font-size:13px">' + arr.slice(0, 40).map(x => '<li>' + esc(x) + '</li>').join('') + '</ul>' : '<div style="font-size:13px;opacity:.7">Nothing here</div>') + '</details>';
-    document.getElementById('secBody').innerHTML = '<div style="font-size:13px;opacity:.7;margin-bottom:6px">' + accs.length + ' passwords checked</div>' + sec('Weak passwords', weak) + sec('Reused passwords', reused) + sec('Old passwords', old) + sec('No 2FA key saved', no2) +
-      '<button id="breachBtn" onclick="runBreach()" style="margin-top:12px;width:100%;padding:12px;border-radius:12px;border:0;background:#6366f1;color:#fff;font-weight:600">Run breach check</button><div id="breachOut" style="margin-top:10px;font-size:13px"></div><div style="font-size:11px;opacity:.6;margin-top:8px">Only the first 5 characters of a one-way code of each password are sent. Your real passwords never leave this device.</div>';
-    applyLanguage();
-  } catch (e) { document.getElementById('secBody').textContent = 'Could not load: ' + (e.message || e); }
+    _sec = { all: accs, byPw };
+    const weak = accs.filter(a => pwWeak(a.password)), old = accs.filter(a => pwAgeDays(a) > lim), no2 = accs.filter(a => !a['2fa']);
+    const groups = Object.values(byPw).filter(g => g.length > 1);
+    const reusedN = groups.reduce((n, g) => n + g.length, 0);
+    logActivity('security_check', accs.length + ' passwords');
+    document.getElementById('secBody').className = '';
+    document.getElementById('secBody').innerHTML =
+      '<div class="sec-note" style="opacity:.8">' + L(accs.length + ' passwords checked on this device.', 'এই ডিভাইসে ' + bnNum(accs.length) + 'টি পাসওয়ার্ড পরীক্ষা হয়েছে।') + '</div>' +
+      '<div class="stg-sec"><div class="stg-sec-h">' + ico('warn', 22) + L('Breach check', 'ফাঁস পরীক্ষা') + '</div><div class="sec-desc">' + L('This compares each of your passwords with public lists of passwords that leaked from other websites (Have I Been Pwned). A match does not mean your account was hacked. It means the same password was used somewhere else and leaked, so attackers try it on every site. Change every password that is listed. Only the first 5 characters of a one-way code are sent, never the password itself.', 'এটা আপনার প্রতিটি পাসওয়ার্ড অন্য ওয়েবসাইট থেকে ফাঁস হওয়া পাবলিক তালিকার সাথে মেলায় (Have I Been Pwned)। মিললে বোঝায় না যে আপনার অ্যাকাউন্ট হ্যাক হয়েছে। বোঝায় ওই একই পাসওয়ার্ড অন্য কোথাও ব্যবহার হয়ে ফাঁস হয়েছে, তাই হ্যাকাররা সব সাইটে সেটা চেষ্টা করে। তালিকায় আসা সব পাসওয়ার্ড বদলান। পাসওয়ার্ড নয়, শুধু একটা কোডের প্রথম ৫ অক্ষর পাঠানো হয়।') + '</div><div style="padding:12px 14px"><button id="breachBtn" class="stg-btn red full" onclick="runBreach()">' + ico('search', 18) + L('Run breach check', 'ফাঁস পরীক্ষা চালান') + '</button></div><div id="breachOut"></div></div>' +
+      secCat('eyeoff', L('Weak passwords', 'দুর্বল পাসওয়ার্ড'), L('Too short or too simple. Use 12 or more characters with letters, numbers and symbols.', 'খুব ছোট বা সহজ। ১২ বা তার বেশি অক্ষরে অক্ষর, সংখ্যা ও চিহ্ন মিলিয়ে দিন।'), weak.length, weak.map(a => secAcc(a)).join('')) +
+      secCat('copy', L('Reused passwords', 'একই পাসওয়ার্ড একাধিক জায়গায়'), L('The same password is used in more than one account. If one website leaks it, all of those accounts are at risk. Give each account its own password.', 'একই পাসওয়ার্ড একাধিক অ্যাকাউন্টে আছে। একটি সাইট থেকে ফাঁস হলে বাকি সব অ্যাকাউন্টও ঝুঁকিতে। প্রতি অ্যাকাউন্টে আলাদা পাসওয়ার্ড দিন।'), reusedN, groups.map((g, i) => '<div class="sec-group"><div class="sec-group-h">' + L('Group ' + (i + 1) + ': ' + g.length + ' accounts share one password', 'গ্রুপ ' + bnNum(i + 1) + ': ' + bnNum(g.length) + 'টি অ্যাকাউন্টে একই পাসওয়ার্ড') + '</div>' + g.map(a => secAcc(a)).join('') + '</div>').join('')) +
+      secCat('clock', L('Old passwords', 'পুরনো পাসওয়ার্ড'), L('Not changed for more than ' + lim + ' days.', bnNum(lim) + ' দিনের বেশি সময় বদলানো হয়নি।'), old.length, old.map(a => secAcc(a, L(pwAgeDays(a) + ' days old', bnNum(pwAgeDays(a)) + ' দিনের পুরনো'))).join('')) +
+      secCat('shield', L('No 2FA key saved', '2FA key সেভ করা নেই'), L('2FA (two-factor login) adds a 6-digit code on top of your password. These accounts have no 2FA key saved here, so this app cannot show their code. If the website offers 2FA, turn it on and add its key to the account.', '2FA (দুই ধাপের লগইন) পাসওয়ার্ডের ওপর একটা ৬ সংখ্যার কোড যোগ করে। এই অ্যাকাউন্টগুলোর 2FA key এখানে সেভ করা নেই, তাই অ্যাপ কোড দেখাতে পারে না। ওয়েবসাইট 2FA দিলে সেটা চালু করে key অ্যাকাউন্টে যোগ করুন।'), no2.length, no2.map(a => secAcc(a)).join(''));
+  } catch (e) { const b = document.getElementById('secBody'); if (b) b.textContent = L('Could not load: ', 'লোড হয়নি: ') + (e.message || e); }
 }
 async function runBreach() {
-  if (!_secData) return; const out = document.getElementById('breachOut'), btn = document.getElementById('breachBtn'); btn.disabled = true;
-  const pws = Object.keys(_secData.byPw); const bad = []; let i = 0;
+  const out = document.getElementById('breachOut'), btn = document.getElementById('breachBtn'); if (!out || !btn) return; btn.disabled = true;
+  const pws = Object.keys(_sec.byPw); const hits = []; let i = 0;
   try {
-    for (const pw of pws) { i++; out.textContent = 'Checking ' + i + ' of ' + pws.length + '...'; const c = await pwnedCount(pw); if (c > 0) _secData.byPw[pw].forEach(a => bad.push(_secData.lbl(a) + ' — seen ' + c.toLocaleString() + ' times in leaks')); await new Promise(r => setTimeout(r, 120)); }
-    out.innerHTML = bad.length ? '<b style="color:#ef4444">' + bad.length + ' leaked — change these now:</b><ul style="margin:6px 0 0 18px;padding:0">' + bad.map(x => '<li>' + esc(x) + '</li>').join('') + '</ul>' : '<b style="color:#22c55e">None of your passwords were found in known leaks.</b>';
-  } catch (e) { out.textContent = 'Check failed: ' + (e.message || 'network error'); }
+    for (const pw of pws) { i++; out.innerHTML = '<div class="sec-note">' + L('Checking ' + i + ' of ' + pws.length + '...', bnNum(pws.length) + ' এর মধ্যে ' + bnNum(i) + ' নম্বর যাচাই হচ্ছে...') + '</div>'; const c = await pwnedCount(pw); if (c > 0) _sec.byPw[pw].forEach(a => hits.push([a, c])); await new Promise(r => setTimeout(r, 120)); }
+    logActivity('breach_check', hits.length + ' leaked');
+    out.innerHTML = hits.length
+      ? '<div class="sec-note" style="color:#ff8a94;font-weight:700">' + L(hits.length + ' accounts use a leaked password. Change them now.', bnNum(hits.length) + 'টি অ্যাকাউন্টের পাসওয়ার্ড ফাঁস তালিকায় আছে। এখনই বদলান।') + '</div>' + hits.map(h => secAcc(h[0], L('This password appeared ' + h[1].toLocaleString() + ' times in public leaks', 'এই পাসওয়ার্ড পাবলিক ফাঁসে ' + bnNum(h[1].toLocaleString()) + ' বার পাওয়া গেছে'))).join('')
+      : '<div class="sec-ok">' + ico('check', 18) + L('None of your passwords were found in known leaks.', 'আপনার কোনো পাসওয়ার্ড জানা ফাঁস তালিকায় পাওয়া যায়নি।') + '</div>';
+  } catch (e) { out.innerHTML = '<div class="sec-note">' + L('Check failed: ', 'পরীক্ষা ব্যর্থ: ') + esc(e.message || 'network error') + '</div>'; }
   btn.disabled = false;
 }
-
-// ═════ ACTIVITY LOG PAGE ═════
-async function openActivity() {
-  if (isModalOpen) closeModal();
-  openModal('<div style="padding:18px;max-height:80vh;overflow:auto"><h3 style="margin:0 0 8px">📜 Activity log</h3><div id="actBody">Loading...</div><button onclick="closeModal()" style="margin-top:14px;width:100%;padding:12px;border-radius:12px;border:1px solid rgba(128,128,128,.4);background:none;color:inherit">Close</button></div>');
-  try {
-    const snap = await getDocs(query(collection(db, 'activity'), where('ownerId', '==', CURRENT_USER_UID)));
-    const rows = snap.docs.map(d => d.data()).sort((a, b) => (a.at < b.at ? 1 : -1)).slice(0, 100);
-    document.getElementById('actBody').innerHTML = rows.length ? rows.map(r => '<div style="padding:8px 0;border-bottom:1px solid rgba(128,128,128,.2);font-size:13px"><b>' + esc(String(r.action || '').replace(/_/g, ' ')) + '</b> ' + esc(r.detail || '') + '<div style="opacity:.6;font-size:11px">' + esc(fmtLogin(r.at)) + '</div></div>').join('') : '<p style="opacity:.7">Nothing here</p>';
-    applyLanguage();
-  } catch (e) { document.getElementById('actBody').textContent = 'Could not load the log (check Firestore rules for "activity")'; }
+async function goEdit(id) {
+  const a = (_sec.all || []).find(x => x.id === id); if (!a) return;
+  const svc = SERVICES.find(x => x.id === a.serviceId); if (!svc) { toast('Service not found', 'error'); return; }
+  closePages(); if (isModalOpen) closeModal();
+  try { await openService(svc.id); } catch (e) {}
+  CURRENT_SERVICE = svc; setTimeout(() => editAccount(id), 300);
 }
 
-// ═════ 2FA QR SCAN ═════
+// ═════ ACTIVITY LOG ═════
+const ACT = {
+  login: ['login', 'Signed in', 'লগইন করা হয়েছে'], logout: ['logout', 'Signed out', 'লগআউট করা হয়েছে'], lock: ['lock', 'App locked', 'অ্যাপ লক হয়েছে'], unlock: ['unlock', 'App unlocked', 'অ্যাপ আনলক হয়েছে'], unlock_failed: ['warn', 'Wrong unlock attempt', 'ভুল আনলক চেষ্টা'],
+  view: ['eye', 'Opened an account', 'অ্যাকাউন্ট খোলা হয়েছে'], copy: ['copy', 'Copied a value', 'কপি করা হয়েছে'], clipboard_clear: ['clipboard', 'Clipboard cleared', 'ক্লিপবোর্ড মোছা হয়েছে'],
+  account_add: ['plus', 'Account added', 'অ্যাকাউন্ট যোগ'], account_edit: ['pencil', 'Account edited', 'অ্যাকাউন্ট এডিট'], account_delete: ['trash', 'Account moved to Trash', 'অ্যাকাউন্ট ট্র্যাশে গেছে'],
+  service_add: ['plus', 'Service added', 'সার্ভিস যোগ'], service_edit: ['pencil', 'Service edited', 'সার্ভিস এডিট'], service_delete: ['trash', 'Service moved to Trash', 'সার্ভিস ট্র্যাশে গেছে'],
+  restore: ['undo', 'Restored from Trash', 'ট্র্যাশ থেকে ফেরানো'], purge: ['trash', 'Deleted forever', 'চিরতরে মোছা'], backup_export: ['download', 'Backup exported', 'ব্যাকআপ নেওয়া হয়েছে'], backup_import: ['upload', 'Backup imported', 'ব্যাকআপ ফেরানো হয়েছে'],
+  settings: ['gear', 'Setting changed', 'সেটিং বদলানো হয়েছে'], fp_on: ['fingerprint', 'Fingerprint turned on', 'ফিঙ্গারপ্রিন্ট চালু'], fp_off: ['fingerprint', 'Fingerprint turned off', 'ফিঙ্গারপ্রিন্ট বন্ধ'],
+  password_change: ['key', 'Login password changed', 'লগইন পাসওয়ার্ড বদলানো হয়েছে'], recovery_view: ['key', 'Recovery code viewed', 'রিকভারি কোড দেখা হয়েছে'], security_check: ['shield', 'Security check run', 'নিরাপত্তা পরীক্ষা চালানো হয়েছে'], breach_check: ['shield', 'Breach check run', 'ফাঁস পরীক্ষা চালানো হয়েছে']
+};
+async function openActivity() {
+  mountPage('stgAct', pageTop(L('Activity log', 'অ্যাক্টিভিটি লগ'), L('Everything that happens in your account', 'আপনার অ্যাকাউন্টে যা যা ঘটে'), 'activity', "closePage('stgAct')") + '<div id="actBody" class="stg-load">' + L('Loading...', 'লোড হচ্ছে...') + '</div>', true);
+  try {
+    const snap = await getDocs(query(collection(db, 'activity'), where('ownerId', '==', CURRENT_USER_UID)));
+    const rows = snap.docs.map(d => d.data()).sort((a, b) => (a.at < b.at ? 1 : -1)).slice(0, 200);
+    const el = document.getElementById('actBody'); el.className = '';
+    el.innerHTML = '<div class="sec-note" style="opacity:.75">' + L('The log records sign in and out, lock and unlock, opening or copying accounts, adding, editing and deleting, Trash, backups, security checks and setting changes. Passwords are never written to the log.', 'লগে থাকে: লগইন-লগআউট, লক-আনলক, অ্যাকাউন্ট খোলা বা কপি, যোগ-এডিট-মোছা, ট্র্যাশ, ব্যাকআপ, নিরাপত্তা পরীক্ষা ও সেটিং বদল। পাসওয়ার্ড কখনো লগে লেখা হয় না।') + '</div>' +
+      (rows.length ? '<div class="stg-sec">' + rows.map(r => { const m = ACT[r.action] || ['activity', r.action, r.action]; return '<div class="act-row"><div class="act-ic">' + ico(m[0], 20) + '</div><div class="act-t"><b>' + esc(L(m[1], m[2])) + '</b>' + (r.detail ? '<span>' + esc(r.detail) + '</span>' : '') + '<em>' + esc(fmtLogin(r.at)) + (r.device ? ' · ' + esc(r.device) : '') + '</em></div></div>'; }).join('') + '</div>' : '<div class="stg-sec"><div class="sec-note">' + L('Nothing here yet.', 'এখনো কিছু নেই।') + '</div></div>');
+  } catch (e) { const el = document.getElementById('actBody'); if (el) el.textContent = L('Could not load the log (check the Firestore rules for activity)', 'লগ লোড হয়নি (Firestore Rules-এ activity দেখুন)'); }
+}
+
+// ═════ 2FA QR SCAN (two icon buttons beside the key box) ═════
 async function loadJsQR() { if (window.jsQR) return; await new Promise((res, rej) => { const sc = document.createElement('script'); sc.src = 'https://cdnjs.cloudflare.com/ajax/libs/jsQR/1.4.0/jsQR.min.js'; sc.onload = res; sc.onerror = rej; document.head.appendChild(sc); }); }
 async function decodeQR(src, w, h) {
   const cv = document.createElement('canvas'); cv.width = w; cv.height = h; const cx = cv.getContext('2d', { willReadFrequently: true }); cx.drawImage(src, 0, 0, w, h);
@@ -4317,30 +4510,26 @@ function parseSecret(txt) {
   if (/^[A-Za-z2-7\s]{8,}$/.test(txt)) return txt.replace(/\s/g, '').toUpperCase();
   return null;
 }
-function fill2fa(inp, secret) { inp.value = secret; inp.dispatchEvent(new Event('input', { bubbles: true })); toast('2FA key added from QR', 'success'); }
+function fill2fa(inp, secret) { inp.value = secret; inp.dispatchEvent(new Event('input', { bubbles: true })); toast(L('2FA key added from QR', 'QR থেকে 2FA key যোগ হয়েছে'), 'success'); }
 async function scanQrCamera(inp) {
   let stream = null, stop = false;
   const ov = document.createElement('div'); ov.style.cssText = 'position:fixed;inset:0;z-index:100000;background:#000;display:flex;flex-direction:column;align-items:center;justify-content:center';
-  ov.innerHTML = '<video playsinline muted style="width:100%;max-height:75vh;object-fit:cover"></video><button style="margin-top:14px;padding:12px 26px;border-radius:12px;border:0;font-size:16px">Cancel scan</button>';
-  document.body.appendChild(ov); applyLanguage();
+  ov.innerHTML = '<video playsinline muted style="width:100%;max-height:75vh;object-fit:cover"></video><button style="margin-top:16px;padding:12px 28px;border-radius:12px;border:0;font-size:16px">' + L('Cancel', 'বাতিল') + '</button>';
+  document.body.appendChild(ov);
   const done = () => { stop = true; if (stream) stream.getTracks().forEach(t => t.stop()); ov.remove(); };
   ov.querySelector('button').onclick = done;
   try {
     stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
     const v = ov.querySelector('video'); v.srcObject = stream; await v.play();
-    const loop = async () => {
-      if (stop) return;
-      if (v.videoWidth) { try { const t = await decodeQR(v, v.videoWidth, v.videoHeight); const sec = parseSecret(t); if (sec) { done(); fill2fa(inp, sec); return; } } catch (e) {} }
-      setTimeout(loop, 250);
-    };
+    const loop = async () => { if (stop) return; if (v.videoWidth) { try { const t = await decodeQR(v, v.videoWidth, v.videoHeight); const sec = parseSecret(t); if (sec) { done(); fill2fa(inp, sec); return; } } catch (e) {} } setTimeout(loop, 250); };
     loop();
-  } catch (e) { done(); toast('Camera not available. Use "From image"', 'error'); }
+  } catch (e) { done(); toast(L('Camera not available. Use the picture button', 'ক্যামেরা পাওয়া যায়নি। ছবির বাটন ব্যবহার করুন'), 'error'); }
 }
 function scanQrImage(inp) {
   const f = document.createElement('input'); f.type = 'file'; f.accept = 'image/*';
   f.onchange = async () => {
     if (!f.files[0]) return;
-    try { const bmp = await createImageBitmap(f.files[0]); const t = await decodeQR(bmp, bmp.width, bmp.height); const sec = parseSecret(t); if (sec) fill2fa(inp, sec); else toast('No QR code found in that image', 'error'); }
+    try { const bmp = await createImageBitmap(f.files[0]); const t = await decodeQR(bmp, bmp.width, bmp.height); const sec = parseSecret(t); if (sec) fill2fa(inp, sec); else toast(L('No QR code found in that image', 'ছবিতে কোনো QR কোড পাওয়া যায়নি'), 'error'); }
     catch (e) { toast('Could not read the image', 'error'); }
   };
   f.click();
@@ -4348,57 +4537,63 @@ function scanQrImage(inp) {
 new MutationObserver(() => {
   ['f_2fa', 'e_2fa'].forEach(id => {
     const inp = document.getElementById(id); if (!inp || inp.dataset.qr) return; inp.dataset.qr = '1';
-    const row = document.createElement('div'); row.style.cssText = 'display:flex;gap:8px;margin-top:6px';
-    const mk = (t, fn) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = t; b.style.cssText = 'flex:1;padding:8px;border-radius:10px;border:1px solid #6366f1;background:none;color:#6366f1;font-size:13px;font-weight:600'; b.onclick = fn; return b; };
-    row.appendChild(mk('📷 Scan QR', () => scanQrCamera(inp))); row.appendChild(mk('🖼 From image', () => scanQrImage(inp)));
-    inp.parentElement.appendChild(row); applyLanguage();
+    const wrap = document.createElement('div'); wrap.className = 'qr-wrap'; inp.parentNode.insertBefore(wrap, inp); wrap.appendChild(inp);
+    const mk = (ic, label, fn) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'qr-ib'; b.setAttribute('aria-label', label); b.title = label; b.innerHTML = ico(ic, 22); b.onclick = fn; return b; };
+    wrap.appendChild(mk('camera', L('Scan QR', 'QR স্ক্যান'), () => scanQrCamera(inp)));
+    wrap.appendChild(mk('image', L('Pick QR picture', 'QR ছবি বাছুন'), () => scanQrImage(inp)));
   });
 }).observe(document.getElementById('modalContent'), { childList: true, subtree: true });
 
-// ═════ PWA INSTALL ═════
+// ═════ PWA ═════
 let _installEvt = null;
 function isStandalone() { return window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true; }
 window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); _installEvt = e; });
 async function doInstallApp() {
   if (_installEvt) { _installEvt.prompt(); try { await _installEvt.userChoice; } catch (e) {} _installEvt = null; }
-  else alert('To install: in Chrome open the ⋮ menu and tap "Install app" or "Add to Home screen". On iPhone: Share → Add to Home Screen.');
+  else alert(L('To install: open the browser menu and tap Install app or Add to Home screen. On iPhone: Share, then Add to Home Screen.', 'ইনস্টল করতে: ব্রাউজার মেনু খুলে Install app বা Add to Home screen চাপুন। iPhone-এ: Share, তারপর Add to Home Screen।'));
 }
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) { window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {})); }
 
 // ═════ NEW-DEVICE ALERT (needs the Apps Script update; silent until then) ═════
 function sendNewDeviceAlert() {
-  try {
-    fetch(APPS_SCRIPT_BACKUP_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, mode: 'no-cors', body: JSON.stringify({ action: 'newDeviceAlert', email: CURRENT_USER.email, device: DEVICE_LABEL || navigator.userAgent.slice(0, 90), ip: LAST_IP || '', time: new Date().toISOString() }) }).catch(() => {});
-  } catch (e) {}
+  try { fetch(APPS_SCRIPT_BACKUP_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, mode: 'no-cors', body: JSON.stringify({ action: 'newDeviceAlert', email: CURRENT_USER.email, device: DEVICE_LABEL || navigator.userAgent.slice(0, 90), ip: LAST_IP || '', time: new Date().toISOString() }) }).catch(() => {}); } catch (e) {}
 }
 
 // ═════ AFTER LOGIN ═════
 function afterAppReady() {
-  __afterReadyBase();
-  applyLanguage();
-  if (window.__wasFresh) {
-    window.__wasFresh = false;
+  const box = document.querySelector('.app-header-actions');
+  if (box && !document.getElementById('settingsBtn')) {
+    const b = document.createElement('button'); b.id = 'settingsBtn'; b.className = 'header-circle-btn'; b.title = 'Settings'; b.onclick = openSettings;
+    b.style.cssText = 'color:#A5B4FC;background:rgba(99,102,241,0.2);border-color:rgba(165,180,252,0.8)';
+    b.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' + IC.gear + '</svg>';
+    box.appendChild(b);
+  }
+  startAutoLock(); purgeExpiredTrash().catch(() => {}); applyLanguage();
+  const fresh = !!window.__wasFresh; window.__wasFresh = false;
+  if (!fresh && fpRefreshOn() && fpEnabled()) showLock('refresh'); else { const cv = document.getElementById('fpCover'); if (cv) cv.remove(); }
+  if (fresh) {
+    logActivity('login', DEVICE_LABEL || '');
     try {
-      const known = Array.isArray(SETTINGS.knownDevices) ? SETTINGS.knownDevices.slice() : [];
-      const id = getDeviceId();
+      const known = Array.isArray(SETTINGS.knownDevices) ? SETTINGS.knownDevices.slice() : []; const id = getDeviceId();
       if (!known.includes(id)) { if (known.length) sendNewDeviceAlert(); known.push(id); saveSettings({ knownDevices: known.slice(-20) }); }
     } catch (e) {}
     try {
       const ck = 'am_logins_' + CURRENT_USER_UID; const n = (Number(localStorage.getItem(ck)) || 0) + 1; localStorage.setItem(ck, String(n));
       if (n >= 3 && !fpEnabled() && window.PublicKeyCredential && !localStorage.getItem('am_fp_asked_' + CURRENT_USER_UID)) {
         localStorage.setItem('am_fp_asked_' + CURRENT_USER_UID, '1');
-        setTimeout(async () => { if (confirm('Enable fingerprint unlock on this device? Your phone checks your fingerprint; this site never gets it.')) { try { await fpRegister(); toast('Fingerprint turned on', 'success'); } catch (e) { toast('Fingerprint not turned on', 'error'); } } }, 1500);
+        setTimeout(async () => { if (confirm(L('Enable fingerprint unlock on this device? Your phone checks your fingerprint; this site never gets it.', 'এই ডিভাইসে ফিঙ্গারপ্রিন্ট আনলক চালু করবেন? ফোন আপনার আঙুল যাচাই করে, সাইট তা পায় না।'))) { try { await fpRegister(); toast(L('Fingerprint turned on', 'ফিঙ্গারপ্রিন্ট চালু হয়েছে'), 'success'); } catch (e) { toast(L('Fingerprint not turned on', 'ফিঙ্গারপ্রিন্ট চালু হয়নি'), 'error'); } } }, 1500);
       }
     } catch (e) {}
   }
   if (SETTINGS.reminder) {
     fsGetAllAccounts().then(list => {
       const lim = Number(SETTINGS.reminderDays) || 90; const n = list.filter(a => a.password && pwAgeDays(a) > lim).length;
-      if (n) toast(n + ' password' + (n > 1 ? 's are' : ' is') + ' older than ' + lim + ' days', 'warning');
+      if (n) toast(L(n + ' password' + (n > 1 ? 's are' : ' is') + ' older than ' + lim + ' days', bnNum(n) + 'টি পাসওয়ার্ড ' + bnNum(lim) + ' দিনের বেশি পুরনো'), 'warning');
     }).catch(() => {});
   }
 }
-Object.assign(window, { toggleFpLogin, setLang, openSecurity, runBreach, openActivity, doInstallApp, showAccountDetails });
+Object.assign(window, { openSettings, renderSettings, stgSet, stgNum, stgFp, stgFpRefresh, stgFpView, stgChangePw, stgLogout, stgGo, closePage, closePages, doExportBackup, doImportBackup, doShowRecovery, showRecoveryCode, openTrash, stgTrash, openSecurity, runBreach, goEdit, openActivity, doInstallApp, setLang, showAccountDetails });
+
 </script>
 </body>
 </html>
